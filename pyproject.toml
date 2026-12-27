@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "forge-ci"
+version = "0.1.0"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+ "fastapi>=0.115,<1", "uvicorn[standard]>=0.30,<1", "pydantic>=2.9,<3",
+ "pydantic-settings>=2.6,<3", "sqlalchemy>=2.0,<3", "alembic>=1.13,<2"
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<9","httpx>=0.27,<1","ruff>=0.6.3","mypy>=1.11,<2","bandit>=1.7,<2"]
+
+[tool.setuptools]
+packages = ["forge_ci","forge_contracts"]
+package-dir = {forge_ci="apps/api/src/forge_ci", forge_contracts="packages/contracts/src/forge_contracts"}
+
+[tool.ruff]
+target-version="py312"
+line-length=100
+lint.select=["E","F","I","UP","B"]
+
+[tool.mypy]
+strict=true
+python_version="3.12"
+mypy_path=["apps/api/src","packages/contracts/src"]
+
+[tool.pytest.ini_options]
+testpaths=["apps/api/tests","packages/contracts/tests"]
+addopts="-ra --strict-markers"
+markers=["integration","e2e"]

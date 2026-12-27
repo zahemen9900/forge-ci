@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+.*_cache/
+*.pyc
+*.egg-info/
+var/
+.env
+.env.*
+!.env.example
+*.db*
+node_modules/
+dist/
+build/
+playwright-report/
+test-results/
+.superpowers/
+docs/superpowers/specs/2026-12-27-forge-ci-design.md
