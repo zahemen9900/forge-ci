@@ -9,7 +9,7 @@ import time
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from forge_contracts.jobs import Job, Registration, Result, relative
+from forge_contracts.jobs import SOURCE_LIMIT, Job, Registration, Result, relative
 from sqlalchemy import Connection, text
 
 from forge_ci.github.auth import config
@@ -64,6 +64,7 @@ def claim(request: Request) -> Row | Response:
             or not info.ready
             or info.reason not in ("ready", "ok")
             or rows(db, "SELECT 1 FROM attempts WHERE ended IS NULL")
+            or rows(db, "SELECT 1 FROM runners WHERE ended IS NULL")
         ):
             return Response(status_code=204)
         for r in rows(
@@ -74,10 +75,7 @@ def claim(request: Request) -> Row | Response:
             p=p.id,
         ):
             job = Job.model_validate_json(r["spec"])
-            if (
-                not set(job.capabilities) <= set(info.capabilities)
-                or info.free_mb < 51200 + job.storage_mb
-            ):
+            if not set(job.capabilities) <= set(info.capabilities) or info.free_mb < job.storage_mb:
                 continue
             try:
                 current(db, settings(request), p, r)
@@ -167,8 +165,8 @@ def source(request: Request, aid: str) -> Response:
         snapshot = live(request, db, a, p)
     try:
         with snapshot.path.open("rb") as stream:
-            data = stream.read(16 * 1024**2 + 1)
-        if len(data) > 16 * 1024**2 or hashlib.sha256(data).hexdigest() != snapshot.digest:
+            data = stream.read(SOURCE_LIMIT + 1)
+        if len(data) > SOURCE_LIMIT or hashlib.sha256(data).hexdigest() != snapshot.digest:
             raise HTTPException(409)
         seen: set[str] = set()
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
@@ -177,7 +175,7 @@ def source(request: Request, aid: str) -> Response:
                     not item.isfile()
                     or not relative(item.name)
                     or item.name in seen
-                    or len(seen) >= 10000
+                    or len(seen) >= 50000
                     or item.sparse is not None
                 ):
                     raise HTTPException(409)

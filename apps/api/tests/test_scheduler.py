@@ -20,7 +20,7 @@ INTERNAL = "/internal/v1"
 STEP = dict(name="check", run="forge-smoke")
 JOB = dict(id="unit", name="Unit", image=IMAGE, steps=[STEP])
 PIPE = dict(id="ci", name="CI", version=1, jobs=[JOB])
-WORKER = dict(capabilities=["linux"], ready=True, reason="ok", free_mb=64000)
+WORKER = dict(capabilities=["linux"], ready=True, reason="ok", free_mb=8000)
 
 
 @pytest.mark.parametrize(
@@ -178,7 +178,7 @@ def test_pressure_pause_cancel(forge):
     run = trigger(forge, h).json()
     assert trigger(forge, h).json() == run
     assert post(forge, "/register", WORKER, token="bad").status_code == 401
-    post(forge, "/register", dict(WORKER, free_mb=51200))
+    post(forge, "/register", dict(WORKER, free_mb=511))
     assert post(forge, "/claim").status_code == 204
     for mode in ["pause", "drain", "resume"]:
         assert forge.post(f"/api/v1/workers/local/{mode}?project_id=11", headers=h).is_success

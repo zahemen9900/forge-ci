@@ -6,6 +6,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
+from .actions.config import Actions
 from .github.settings import GitHub
 from .scheduler.config import Scheduler
 
@@ -22,6 +23,7 @@ class Settings(BaseSettings):
     public_base_url: str | None = None
     github: GitHub | None = Field(default=None, exclude=True)
     scheduler: Scheduler | None = Field(default=None, exclude=True)
+    actions: Actions | None = Field(default=None, exclude=True)
 
     @cached_property
     def resolved_database_path(self) -> Path:

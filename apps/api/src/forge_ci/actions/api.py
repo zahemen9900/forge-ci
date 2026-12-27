@@ -1,0 +1,126 @@
+"""Worker endpoints for one-use runners and the dashboard's view of Actions jobs."""
+
+import hashlib
+import hmac
+import time
+
+from fastapi import APIRouter, HTTPException, Request
+from forge_contracts.jobs import Registration, RunnerGrant, RunnerPoll, RunnerResult
+from sqlalchemy import Connection, text
+
+from forge_ci.github.auth import access, config
+from forge_ci.scheduler.state import Row, one, rows, transaction
+
+from . import state
+from .config import Actions, ActionsWorker
+
+router = APIRouter()
+PREFIX = "/internal/v1/runners"
+OK = {"ok": True}
+
+
+def settings(req: Request) -> Actions:
+    cfg: Actions | None = req.app.state.settings.actions
+    if not cfg:
+        raise HTTPException(503)
+    return cfg
+
+
+def identify(req: Request) -> ActionsWorker:
+    headers = req.headers.getlist("authorization")
+    if len(headers) != 1 or not headers[0].startswith("Bearer ") or len(headers[0]) < 39:
+        raise HTTPException(401)
+    digest = hashlib.sha256(headers[0][7:].encode()).hexdigest()
+    for w in settings(req).workers:
+        if hmac.compare_digest(w.token_digest, digest):
+            return w
+    raise HTTPException(401)
+
+
+@router.post(PREFIX + "/poll")
+def poll(request: Request, body: Registration) -> RunnerPoll:
+    w = identify(request)
+    engine = request.app.state.engine
+    with transaction(engine) as db:
+        # Project zero marks a worker shared by every repository.
+        db.execute(
+            text("""INSERT INTO workers(id,project,last_seen,info) VALUES(:id,0,:now,:info)
+            ON CONFLICT(id) DO UPDATE SET last_seen=:now,info=:info WHERE project=0"""),
+            dict(id=w.id, now=int(time.time()), info=body.model_dump_json()),
+        )
+        mode = one(db, "SELECT mode FROM workers WHERE id=:id AND project=0", id=w.id)["mode"]
+    api = request.app.state.actions_api
+    if mode != "active" or not body.ready or not api:
+        return RunnerPoll(mode=mode)
+    github, cfg = config(request), settings(request)
+    slot = state.reserve(engine, github, cfg, w.id)
+    if not slot:
+        return RunnerPoll(mode=mode)
+    project = next(p for p in github.projects if p.id == slot["project"])
+    try:
+        # Recheck here because visibility can change after the last poll.
+        if not api.private(project):
+            raise state.SyncFailure("public_repository")
+        gid, secret = api.create_runner(project, "forge-" + slot["id"], cfg.labels)
+        grant = RunnerGrant(id=slot["id"], project=project.id, timeout=cfg.timeout, config=secret)
+    except state.FAILURES:
+        with transaction(engine) as db:
+            state.finish(db, slot["id"], "infrastructure_error")
+        return RunnerPoll(mode=mode)
+    with transaction(engine) as db:
+        db.execute(text("UPDATE runners SET github_id=:g WHERE id=:id"), dict(g=gid, id=slot["id"]))
+    return RunnerPoll(mode=mode, runner=grant)
+
+
+def owned(req: Request, db: Connection, rid: str) -> Row:
+    w = identify(req)
+    row = one(db, "SELECT * FROM runners WHERE id=:id AND worker=:w", id=rid, w=w.id)
+    if row["ended"] is not None or row["expires"] <= time.time():
+        raise HTTPException(409)
+    return row
+
+
+@router.post(PREFIX + "/{rid}/heartbeat")
+def heartbeat(request: Request, rid: str) -> dict[str, bool]:
+    now = int(time.time())
+    with transaction(request.app.state.engine) as db:
+        row = owned(request, db, rid)
+        db.execute(
+            text("""UPDATE runners SET status='running',expires=min(deadline,:e)
+            WHERE id=:id"""),
+            dict(e=now + state.LEASE, id=rid),
+        )
+        db.execute(
+            text("UPDATE workers SET last_seen=:now WHERE id=:w"), dict(now=now, w=row["worker"])
+        )
+        return {"cancel": bool(row["stop"])}
+
+
+@router.post(PREFIX + "/{rid}/finish")
+def finish(request: Request, rid: str, body: RunnerResult) -> dict[str, bool]:
+    with transaction(request.app.state.engine) as db:
+        owned(request, db, rid)
+        state.finish(db, rid, body.status)
+    return OK
+
+
+@router.get("/api/v1/projects/{project_id}/actions")
+def jobs(request: Request, project_id: int) -> Row:
+    with request.app.state.engine.connect() as db:
+        _, p = access(request, db, project_id)
+        cfg: Actions | None = request.app.state.settings.actions
+        found = rows(
+            db,
+            """SELECT id,run_id,workflow,name,branch,sha,event,url,status,conclusion,runnable,
+            created,started,completed FROM actions_jobs WHERE project=:p
+            ORDER BY created DESC,id DESC LIMIT 100""",
+            p=p.id,
+        )
+    for job in found:
+        job["runnable"] = bool(job["runnable"])
+    return dict(
+        enabled=cfg is not None,
+        runs_on=["self-hosted", cfg.label] if cfg else [],
+        failure=request.app.state.actions_failures.get(p.id),
+        jobs=found,
+    )

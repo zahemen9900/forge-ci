@@ -9,6 +9,7 @@ import selectors
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
@@ -33,16 +34,23 @@ sys.stdout.buffer.write(os.fdopen(fd,'rb').read(4194305))
 """
 
 
-def stream(command: list[str], write: Write, check: Check) -> int:
+def stream(
+    command: list[str], write: Write, check: Check, secret: Callable[[], bytes] | None = None
+) -> int:
     with subprocess.Popen(
         command,
         env={},
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if secret else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         bufsize=0,
     ) as process:
         try:
+            if secret:
+                assert process.stdin
+                # Only produced once the caller has verified the container.
+                process.stdin.write(secret())
+                process.stdin.close()
             with selectors.DefaultSelector() as selector:
                 assert process.stdout
                 selector.register(process.stdout, selectors.EVENT_READ)
@@ -71,7 +79,7 @@ def flags(job: Job) -> list[str]:
         LABEL,
         "--pull=never",
         "--user=65532:65532",
-        "--network=none",
+        "--network=" + ("bridge" if job["network"] == "internet" else "none"),
         "--ipc=none",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
@@ -90,6 +98,54 @@ def flags(job: Job) -> list[str]:
         "--entrypoint=/bin/sleep",
         job["image"],
         str(job["timeout"]),
+    ]
+
+
+CACHE_LABEL = "org.forge-ci.cache=v1"
+CACHE_ENV = {
+    "npm_config_cache": "npm",
+    "npm_config_store_dir": "pnpm",
+    "YARN_CACHE_FOLDER": "yarn",
+    "PIP_CACHE_DIR": "pip",
+    "UV_CACHE_DIR": "uv",
+    "GOMODCACHE": "go",
+    "RUNNER_TOOL_CACHE": "tools",
+    "AGENT_TOOLSDIRECTORY": "tools",
+}
+RUNNER_UID = 1001
+RUNNER_PIDS = 4096
+# The configuration arrives on stdin so it never appears in a host process list.
+RUNNER_START = 'read -r config && exec /home/runner/run.sh --jitconfig "$config"'
+
+
+def runner_flags(name: str, image: str, project: int, cpu: float, memory: int) -> list[str]:
+    return [
+        "run",
+        "--interactive",
+        "--name=" + name,
+        "--label=" + LABEL,
+        "--pull=never",
+        f"--user={RUNNER_UID}",
+        "--init",
+        "--network=bridge",
+        "--cap-drop=ALL",
+        *("--cap-add=" + cap for cap in limits.RUNNER_CAPS),
+        "--no-healthcheck",
+        "--log-driver=none",
+        "--restart=no",
+        f"--pids-limit={RUNNER_PIDS}",
+        f"--cpus={cpu}",
+        f"--memory={memory}m",
+        f"--memory-swap={memory}m",
+        "--shm-size=256m",
+        "--ulimit=core=0",
+        f"--volume=forge-cache-{project}:/cache",
+        *(f"--env={key}=/cache/{folder}" for key, folder in CACHE_ENV.items()),
+        "--workdir=/home/runner",
+        "--entrypoint=/bin/sh",
+        image,
+        "-c",
+        RUNNER_START,
     ]
 
 
@@ -113,8 +169,9 @@ class Docker:
         ]
 
     def call(self, *args: str, data: bytes = b"") -> bytes:
+        timeout = 120 if data else 15
         return subprocess.run(
-            self.cli(*args), env={}, input=data, capture_output=True, check=True, timeout=6
+            self.cli(*args), env={}, input=data, capture_output=True, check=True, timeout=timeout
         ).stdout
 
     def owned(self) -> list[str]:
@@ -143,8 +200,11 @@ class Docker:
             require(info["CgroupVersion"] == "2" and info["CgroupDriver"] == "systemd")
             self.verified = True
             self.cleanup()
-            free = limits.storage(Path(info["DockerRootDir"]))
-            if limits.pressure(free):
+            root = Path(info["DockerRootDir"])
+            free = limits.storage(root)
+            while limits.low(free) and self.drop_cache():
+                free = limits.storage(root)
+            if limits.low(free) or limits.pressure():
                 return "pressure", free
             if self.reservation is None:
                 reserve = tempfile.TemporaryFile(dir=limits.STORE)
@@ -200,3 +260,67 @@ class Docker:
     def read(self, path: str, check: Check) -> bytes:
         check()
         return self.call("exec", self.container, "/usr/bin/python3", "-IS", "-c", READ_FILE, path)
+
+    def caches(self) -> dict[str, float]:
+        """Last use per volume. An unreadable record only affects eviction order."""
+        names = self.call("volume", "ls", "-q", "--filter", "label=" + CACHE_LABEL)
+        try:
+            used = json.loads((limits.STORE / "caches.json").read_text())
+        except (OSError, ValueError):
+            used = {}
+        return {name: float(used.get(name, 0)) for name in names.decode().split()}
+
+    def drop_cache(self) -> bool:
+        used = self.caches()
+        if not used:
+            return False
+        self.call("volume", "rm", min(used, key=lambda name: used[name]))
+        return True
+
+    def prepare_cache(self, project: int, image: str) -> None:
+        name = f"forge-cache-{project}"
+        used = self.caches()
+        if name not in used:
+            self.call("volume", "create", "--label", CACHE_LABEL, name)
+            self.call(
+                "run",
+                "--rm",
+                "--label=" + LABEL,
+                "--pull=never",
+                "--network=none",
+                "--user=0",
+                f"--volume={name}:/cache",
+                "--entrypoint=/bin/chown",
+                image,
+                f"{RUNNER_UID}:{RUNNER_UID}",
+                "/cache",
+            )
+        used[name] = time.time()
+        (limits.STORE / "caches.json").write_text(json.dumps(used))
+
+    def github(self, name: str, project: int, config: str, write: Write, check: Check) -> int:
+        """Run GitHub's own runner for exactly one job."""
+        image = os.environ.get("FORGE_WORKER_RUNNER_IMAGE", "forge-runner:local")
+        cpu, memory = limits.budget()
+        self.prepare_cache(project, image)
+
+        def verified() -> bytes:
+            for _ in range(150):
+                check()
+                try:
+                    found = json.loads(self.call("container", "inspect", name))[0]
+                    if found["State"]["Running"]:
+                        break
+                except subprocess.CalledProcessError:
+                    pass
+                time.sleep(0.2)
+            else:
+                raise ValueError("container did not start")
+            host = found["HostConfig"]
+            require(not host["Privileged"] and not host["Devices"])
+            require([m["Destination"] for m in found["Mounts"]] == ["/cache"])
+            limits.verify_runner(found["State"]["Pid"], found["Id"], cpu, memory, RUNNER_PIDS)
+            return config.encode() + b"\n"
+
+        command = self.cli(*runner_flags(name, image, project, cpu, memory))
+        return stream(command, write, check, verified)

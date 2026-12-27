@@ -1,0 +1,126 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+from forge_worker import limits
+from forge_worker.docker import RUNNER_START, runner_flags, stream
+from forge_worker.runner import Runner
+from forge_worker.worker import Check, Write
+
+GRANT = dict(id="a" * 32, project=11, timeout=60, config="c2VjcmV0")
+
+
+class Host:
+    def __init__(self, output: bytes = b"", code: int = 0, reason: str = "ready") -> None:
+        self.output, self.code, self.reason = output, code, reason
+        self.started: list[tuple[str, int, str]] = []
+        self.cleaned = 0
+
+    def ready(self) -> tuple[str, int]:
+        return self.reason, 9000
+
+    def github(self, name: str, project: int, config: str, write: Write, check: Check) -> int:
+        self.started.append((name, project, config))
+        write(self.output)
+        check()
+        return self.code
+
+    def cleanup(self) -> None:
+        self.cleaned += 1
+
+
+def run(host: Host, grant: object = GRANT) -> list[tuple[str, dict[str, object]]]:
+    calls = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        calls.append((req.url.path, json.loads(req.content)))
+        if req.url.path.endswith("/poll"):
+            return httpx.Response(200, json=dict(mode="active", runner=grant))
+        return httpx.Response(200, json=dict(ok=True, cancel=False))
+
+    with httpx.Client(transport=httpx.MockTransport(handle), base_url="https://test") as client:
+        Runner(client, host).once()
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("output", "code", "status"),
+    [
+        (b"Job Test completed with result: Succeeded\n", 0, "succeeded"),
+        (b"Job Test completed with result: Failed\n", 0, "failed"),
+        (b"Job Test completed with result: Canceled", 0, "canceled"),
+        (b"Listening for Jobs\n", 0, "canceled"),
+        (b"boom\n", 1, "infrastructure_error"),
+    ],
+)
+def test_result(output: bytes, code: int, status: str) -> None:
+    host = Host(output, code)
+    calls = run(host)
+    assert host.started == [("forge-" + "a" * 32, 11, "c2VjcmV0")] and host.cleaned == 1
+    assert calls[-1] == (f"/internal/v1/runners/{'a' * 32}/finish", {"status": status})
+
+
+def test_no_work_and_pressure() -> None:
+    host = Host(reason="pressure")
+    calls = run(host, None)
+    assert calls[0][1]["ready"] is False and not host.started and len(calls) == 1
+
+
+def test_configuration_is_not_an_argument() -> None:
+    args = runner_flags("forge-x", "image", 11, 2, 4096)
+    assert args[-1] == RUNNER_START and "--memory-swap=4096m" in args
+    text = " ".join(args)
+    for banned in ("--privileged", "docker.sock", "SYS_ADMIN", "NET_RAW", "NET_ADMIN", "--device"):
+        assert banned not in text
+
+
+def test_secret_is_sent_only_after_verification() -> None:
+    seen: list[bytes] = []
+    echo = [sys.executable, "-c", "print(input())"]
+    assert stream(echo, seen.append, lambda: None, lambda: b"value\n") == 0
+    assert b"".join(seen) == b"value\n"
+
+    def unsafe() -> bytes:
+        raise ValueError
+
+    with pytest.raises(ValueError):
+        stream(echo, seen.append, lambda: None, unsafe)
+    assert b"".join(seen) == b"value\n"
+
+
+def test_start_script_reads_long_configuration(tmp_path: Path) -> None:
+    fake = tmp_path / "run.sh"
+    fake.write_text('#!/bin/sh\nprintf %s "$2"\n')
+    fake.chmod(0o755)
+    script = RUNNER_START.replace("/home/runner/run.sh", str(fake))
+    config = "a" * 60000
+    result = subprocess.run(
+        ["/bin/sh", "-c", script], input=config + "\n", text=True, capture_output=True
+    )
+    assert result.stdout == config
+
+
+@pytest.mark.parametrize(("available", "busy"), [(9000, False), (4000, True)])
+def test_pressure_scales_with_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, available: int, busy: bool
+) -> None:
+    (tmp_path / "memory.stat").write_text("anon 0\nfile 5")
+    (tmp_path / "memory.max").write_text(str(4 << 30))
+    monkeypatch.setattr(limits, "meminfo", {"MemAvailable": available, "MemTotal": 16000}.get)
+    monkeypatch.setattr(limits, "disk_reserve", lambda total: 0)
+    monkeypatch.setattr(limits.os, "getloadavg", lambda: (0, 0, 0))
+    assert limits.pressure(tmp_path) is busy
+
+
+def test_small_host_can_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 2 GiB VPS was locked out by the old fixed 7 GiB requirement."""
+    memory = {"MemAvailable": 1700, "MemTotal": 2048}
+    (tmp_path / "memory.stat").write_text("anon 0")
+    (tmp_path / "memory.max").write_text(str(1 << 30))
+    monkeypatch.setattr(limits, "meminfo", memory.get)
+    monkeypatch.setattr(limits, "disk_reserve", lambda total: 0)
+    monkeypatch.setattr(limits.os, "getloadavg", lambda: (0, 0, 0))
+    assert not limits.pressure(tmp_path)

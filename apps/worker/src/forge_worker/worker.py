@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 import httpx
+from forge_contracts.jobs import SOURCE_LIMIT
 from forge_contracts.jobs import Job as ContractJob
 
 MB = 1024**2
@@ -55,7 +56,7 @@ def path_ok(path: str) -> bool:
 
 def normalize(data: bytes, digest: str, check: Check) -> bytes:
     """Rebuild regular entries in memory. Do not extract onto the host."""
-    require(len(data) <= 16 * MB and hashlib.sha256(data).hexdigest() == digest)
+    require(len(data) <= SOURCE_LIMIT and hashlib.sha256(data).hexdigest() == digest)
     seen: set[str] = set()
     out = io.BytesIO()
     with (
@@ -72,7 +73,7 @@ def normalize(data: bytes, digest: str, check: Check) -> bytes:
             clean.mode = 0o755 if member.mode & 0o111 else 0o644
             clean.size = member.size
             dest.addfile(clean, src.extractfile(member))
-            require(out.tell() <= 16 * MB)
+            require(out.tell() <= 2 * SOURCE_LIMIT)
     return out.getvalue()
 
 
@@ -110,9 +111,9 @@ class Lines:
 
 
 class Lease:
-    def __init__(self, client: httpx.Client, attempt: str, timeout: int):
+    def __init__(self, client: httpx.Client, path: str, timeout: int):
         self.client = client
-        self.path = f"{PREFIX}/attempts/{attempt}"
+        self.path = f"{PREFIX}/{path}"
         self.deadline = time.monotonic() + timeout
         self.stop = threading.Event()
         self.failure: Exception | None = None
@@ -150,7 +151,7 @@ class Lease:
             response.raise_for_status()
             for chunk in response.iter_bytes(65536):
                 self.check()
-                require(len(buf) + len(chunk) <= 16 * MB)
+                require(len(buf) + len(chunk) <= SOURCE_LIMIT)
                 buf.extend(chunk)
         return normalize(bytes(buf), digest, self.check)
 
@@ -188,7 +189,7 @@ class Worker:
         claim = response.json()
         require(re.fullmatch("[A-Za-z0-9_-]{1,128}", claim["attempt_id"]))
         job = claim["job"]
-        lease = Lease(self.client, claim["attempt_id"], min(job["timeout"], 2400))
+        lease = Lease(self.client, "attempts/" + claim["attempt_id"], min(job["timeout"], 2400))
         steps: list[Job] = []
         outputs: Job = {}
         status = "infrastructure_error"

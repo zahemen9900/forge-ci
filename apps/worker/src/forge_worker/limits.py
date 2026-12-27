@@ -8,9 +8,22 @@ from pathlib import Path
 from .worker import MB, Job, require
 
 SLICE = Path("/sys/fs/cgroup/forge.slice/forge-ci.slice")
-# Keep 13 GiB for API evidence/cache and 4 GiB for the largest workspace.
-RUNTIME_MB = (30 - 13 - 4) * 1024
 STORE = Path("/var/lib/forge-ci-worker")
+# CHOWN DAC_OVERRIDE FOWNER FSETID KILL SETGID SETUID SETPCAP NET_BIND_SERVICE
+# SYS_CHROOT AUDIT_WRITE. Enough for sudo and apt, nothing that reaches the host.
+RUNNER_CAPS = {
+    "CHOWN": 0,
+    "DAC_OVERRIDE": 1,
+    "FOWNER": 3,
+    "FSETID": 4,
+    "KILL": 5,
+    "SETGID": 6,
+    "SETUID": 7,
+    "SETPCAP": 8,
+    "NET_BIND_SERVICE": 10,
+    "SYS_CHROOT": 18,
+    "AUDIT_WRITE": 29,
+}
 
 
 def read(path: Path) -> str:
@@ -31,14 +44,30 @@ def verify_budget(group: Path, cpu: float, memory: int) -> None:
     require(read(group / "memory.swap.max") == "0")
 
 
-def aggregate(group: Path) -> None:
-    verify_budget(group, 2, 5120)
-    require(0 < int(read(group / "memory.high")) <= 4096 * MB)
+def meminfo(name: str) -> int:
+    for line in read(Path("/proc/meminfo")).splitlines():
+        if line.startswith(name + ":"):
+            return int(line.split()[1]) // 1024
+    raise ValueError("missing memory information")
+
+
+def aggregate(group: Path, cpu: float | None = None, memory: int | None = None) -> None:
+    """The whole CI tree may use at most half of this host, without swap."""
+    cpu = cpu or max(1.0, (os.cpu_count() or 1) / 2)
+    memory = memory or meminfo("MemTotal") // 2 + 1
+    verify_budget(group, cpu, memory)
+    require(0 < int(read(group / "memory.high")) <= int(read(group / "memory.max")))
     require(0 < int(read(group / "cpu.weight")) < 100)
     io = read(group / "io.weight").splitlines()
     require(
         io and io[0].startswith("default ") and all(0 < int(rule.split()[1]) < 100 for rule in io)
     )
+
+
+def budget(group: Path = SLICE) -> tuple[float, int]:
+    """CPU and memory for one runner. Leave room for the daemon and worker."""
+    quota, period = map(int, read(group / "cpu.max").split())
+    return round(quota / period, 2), int(read(group / "memory.max")) * 85 // 100 // MB
 
 
 def verify_daemon(endpoint: Path) -> None:
@@ -57,34 +86,55 @@ def verify_daemon(endpoint: Path) -> None:
 
 def storage(root: Path) -> int:
     require(STORE.is_mount() and root.resolve().is_relative_to(STORE))
-    require(root.stat().st_dev == STORE.stat().st_dev)
+    require(root.stat().st_dev == STORE.stat().st_dev != Path("/").stat().st_dev)
     disk = os.statvfs(STORE)
-    require(0 < disk.f_blocks * disk.f_frsize <= RUNTIME_MB * MB)
     return disk.f_bavail * disk.f_frsize // MB
 
 
-def pressure(free: int) -> bool:
-    available = next(
+def low(free: int) -> bool:
+    disk = os.statvfs(STORE)
+    return free < max(2048, disk.f_blocks * disk.f_frsize // MB * 15 // 100)
+
+
+def disk_reserve(total: int) -> int:
+    return int(os.environ.get("FORGE_WORKER_DISK_RESERVE_MB") or max(5120, total // 10))
+
+
+def pressure(group: Path = SLICE) -> bool:
+    """Would a job that uses its full budget squeeze the other services?"""
+    anon = next(
         int(line.split()[1])
-        for line in read(Path("/proc/meminfo")).splitlines()
-        if line.startswith("MemAvailable:")
+        for line in read(group / "memory.stat").splitlines()
+        if line.startswith("anon ")
     )
+    unused = max(0, int(read(group / "memory.max")) - anon) // MB
     host = os.statvfs("/")
     return (
-        available < 7 * 1024**2
-        or free < 64
-        or host.f_bavail * host.f_frsize < 51200 * MB
+        meminfo("MemAvailable") < unused + max(512, meminfo("MemTotal") // 10)
+        or host.f_bavail * host.f_frsize // MB < disk_reserve(host.f_blocks * host.f_frsize // MB)
         or os.getloadavg()[0] > (os.cpu_count() or 1)
     )
 
 
-def verify_job(pid: int, container: str, job: Job) -> None:
+def verify_scope(pid: int, container: str, cpu: float, memory: int, pids: int) -> dict[str, str]:
     group = cgroup(pid)
     require(group.name == f"docker-{container}.scope")
-    verify_budget(group, job["cpu"], job["memory_mb"])
-    require(0 < int(read(group / "pids.max")) <= 512)
-    proc = Path(f"/proc/{pid}")
-    status = dict(line.split(":", 1) for line in read(proc / "status").splitlines())
+    verify_budget(group, cpu, memory)
+    require(0 < int(read(group / "pids.max")) <= pids)
+    return dict(line.split(":", 1) for line in read(Path(f"/proc/{pid}/status")).splitlines())
+
+
+def verify_runner(pid: int, container: str, cpu: float, memory: int, pids: int) -> None:
+    status = verify_scope(pid, container, cpu, memory, pids)
+    allowed = sum(1 << bit for bit in RUNNER_CAPS.values())
+    require(int(status["Seccomp"]) == 2 and not int(status["CapBnd"], 16) & ~allowed)
+    require(int(status["Uid"].split()[1]) not in (0, os.getuid()))
+    for ns in ("pid", "ipc", "net", "mnt", "user"):
+        require(os.stat(f"/proc/{pid}/ns/{ns}").st_ino != os.stat(f"/proc/self/ns/{ns}").st_ino)
+
+
+def verify_job(pid: int, container: str, job: Job) -> None:
+    status = verify_scope(pid, container, job["cpu"], job["memory_mb"], 512)
     require(int(status["NoNewPrivs"]) == 1 and int(status["Seccomp"]) == 2)
     require(int(status["CapEff"], 16) == 0 and int(status["CapBnd"], 16) == 0)
     require(int(status["Uid"].split()[1]) not in (0, os.getuid()))
@@ -114,4 +164,5 @@ def verify_guest(probe: Job, job: Job) -> None:
     for ns in ("pid", "ipc", "net", "mnt", "user"):
         require(probe["namespaces"][ns] != os.stat(Path("/proc/self/ns") / ns).st_ino)
     interfaces = probe["interfaces"]
-    require([line.split(":")[0].strip() for line in interfaces] == ["lo"])
+    names = {line.split(":")[0].strip() for line in interfaces}
+    require("lo" in names and (job["network"] == "internet" or names == {"lo"}))

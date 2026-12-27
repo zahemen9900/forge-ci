@@ -38,6 +38,7 @@ def job() -> Job:
         memory_mb=3072,
         timeout=30,
         storage_mb=512,
+        network="none",
         capabilities=["linux"],
         outputs={"count": "integer"},
         artifacts=["result.txt"],
@@ -286,10 +287,10 @@ def test_aggregate(tmp_path: Path, key: str, bad: str) -> None:
         "io.weight": "default 50",
     }.items():
         (tmp_path / name).write_text(value)
-    limits.aggregate(tmp_path)
+    limits.aggregate(tmp_path, 2, 5120)
     (tmp_path / key).write_text(bad)
     with pytest.raises(ValueError):
-        limits.aggregate(tmp_path)
+        limits.aggregate(tmp_path, 2, 5120)
 
 
 def test_reader(tmp_path: Path) -> None:
@@ -323,6 +324,9 @@ def test_guest_probe() -> None:
         limits.verify_guest(probe, job() | {"storage_mb": 16})
     with pytest.raises(ValueError):
         limits.verify_guest(probe | {"interfaces": ["lo: 0", "eth0: 0"]}, job())
+    limits.verify_guest(
+        probe | {"interfaces": ["lo: 0", "eth0: 0"]}, job() | {"network": "internet"}
+    )
     with pytest.raises(ValueError):
         limits.verify_guest(probe | {"uid": 0}, job())
 

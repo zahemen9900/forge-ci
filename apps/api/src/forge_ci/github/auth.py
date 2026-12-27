@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from forge_contracts.github import IssuedKey, KeyInfo, KeyRequest, Role, Scope, SessionInfo
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, Engine, text
 
 from .inbox import digest, label, positive
 from .settings import GitHub, Project
@@ -21,6 +22,9 @@ from .settings import GitHub, Project
 router = APIRouter(prefix="/api/v1")
 SESSION = "__Host-forge"
 LOGIN = "__Host-forge-login"
+# Browsers scope this cookie to the loopback host. It never leaves the SSH tunnel.
+LOCAL = "forge-local"
+LOOPBACK = re.compile(r"(127\.0\.0\.1|localhost)(:[0-9]{1,5})?")
 KEYS = "/projects/{project_id}/credentials"
 
 
@@ -44,6 +48,19 @@ def origin(request: Request) -> str:
     ):
         raise HTTPException(503)
     return base
+
+
+def local_origin(request: Request) -> str:
+    host = request.headers.get("host", "")
+    return "http://" + host if LOOPBACK.fullmatch(host) else ""
+
+
+def cookie(request: Request) -> tuple[str, str | None]:
+    """A local session is valid only on the loopback origin that created it."""
+    local = local_origin(request)
+    if local and LOCAL in request.cookies:
+        return request.cookies[LOCAL], local
+    return request.cookies.get(SESSION, ""), None
 
 
 def audit(
@@ -81,7 +98,7 @@ class Actor:
 def actor(request: Request, db: Connection) -> Actor:
     cfg = config(request)
     auth = request.headers.getlist("authorization")
-    token = request.cookies.get(SESSION, "")
+    token, local = cookie(request)
     if auth:
         if len(auth) != 1 or not auth[0].startswith("Bearer "):
             raise HTTPException(401)
@@ -101,8 +118,8 @@ def actor(request: Request, db: Connection) -> Actor:
         session = (
             db.execute(
                 text("""SELECT * FROM sessions WHERE digest=:digest
-            AND expires>:now"""),
-                dict(digest=digest(token), now=int(time.time())),
+            AND expires>:now AND origin IS :origin"""),
+                dict(digest=digest(token), now=int(time.time()), origin=local),
             )
             .mappings()
             .first()
@@ -111,7 +128,7 @@ def actor(request: Request, db: Connection) -> Actor:
             raise HTTPException(401)
         who = Actor(session["user_id"], session["login"], digest("csrf:" + token))
         if request.method not in ("GET", "HEAD") and (
-            request.headers.get("origin") != origin(request)
+            request.headers.get("origin") != (local or origin(request))
             or not hmac.compare_digest(
                 who.csrf.encode(), request.headers.get("x-csrf-token", "").encode()
             )
@@ -224,7 +241,7 @@ def callback(request: Request, state: str, code: str) -> RedirectResponse:
             {"old": digest(request.cookies.get(SESSION, ""))},
         )
         db.execute(
-            text("INSERT INTO sessions VALUES (:digest,:user,:login,:expires)"),
+            text("INSERT INTO sessions VALUES (:digest,:user,:login,:expires,NULL)"),
             dict(digest=digest(token), user=uid, login=login, expires=int(time.time()) + 28800),
         )
         audit(db, uid, "login")
@@ -238,15 +255,22 @@ def callback(request: Request, state: str, code: str) -> RedirectResponse:
 def session_info(request: Request) -> SessionInfo:
     cfg = request.app.state.settings.github
     configured = bool(cfg and cfg.client_id and cfg.client_secret)
-    if not cfg or SESSION not in request.cookies:
-        return SessionInfo(configured=configured)
+    github = configured and str(request.app.state.settings.public_base_url or "").startswith(
+        "https://"
+    )
+    if not cfg or not cookie(request)[0]:
+        return SessionInfo(configured=configured, github=github)
     try:
         with request.app.state.engine.connect() as db:
             who = actor(request, db)
     except HTTPException:
-        return SessionInfo(configured=configured)
+        return SessionInfo(configured=configured, github=github)
     return SessionInfo(
-        configured=configured, login=who.login, csrf=who.csrf, cache_id=digest("cache:" + who.csrf)
+        configured=configured,
+        github=github,
+        login=who.login,
+        csrf=who.csrf,
+        cache_id=digest("cache:" + who.csrf),
     )
 
 
@@ -256,12 +280,65 @@ def logout(request: Request) -> Response:
         who = actor(request, db)
         if who.scope:
             raise HTTPException(403)
-        db.execute(
-            text("DELETE FROM sessions WHERE digest=:d"), {"d": digest(request.cookies[SESSION])}
-        )
+        db.execute(text("DELETE FROM sessions WHERE digest=:d"), {"d": digest(cookie(request)[0])})
         audit(db, who.uid, "logout")
     response = Response(status_code=204)
-    response.delete_cookie(SESSION, secure=True, httponly=True)
+    if cookie(request)[1]:
+        response.delete_cookie(LOCAL, httponly=True, samesite="strict")
+    else:
+        response.delete_cookie(SESSION, secure=True, httponly=True)
+    return response
+
+
+def login_link(engine: Engine, cfg: GitHub) -> str:
+    """Anyone who can run this already controls the host. Valid once for two minutes."""
+    admins = [uid for p in cfg.projects for uid, r in p.members.items() if r == "administrator"]
+    uid = cfg.owner or next(iter(admins), None)
+    if not uid or uid not in admins:
+        raise ValueError("No administrator is configured")
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    with engine.begin() as db:
+        db.execute(text("DELETE FROM login_links WHERE expires<=:now"), {"now": now})
+        db.execute(
+            text("INSERT INTO login_links VALUES (:digest,:uid,:login,:expires)"),
+            dict(digest=digest(token), uid=uid, login=cfg.owner_login, expires=now + 120),
+        )
+    return "/api/v1/auth/local?token=" + token
+
+
+@router.get("/auth/local")
+def local(request: Request, token: str) -> RedirectResponse:
+    where = local_origin(request)
+    if not where:
+        raise HTTPException(403)
+    session = secrets.token_urlsafe(48)
+    now = int(time.time())
+    with request.app.state.engine.begin() as db:
+        row = (
+            db.execute(
+                text("""DELETE FROM login_links WHERE digest=:d AND expires>:now
+            RETURNING user_id,login"""),
+                dict(d=digest(token), now=now),
+            )
+            .mappings()
+            .first()
+        )
+        if not row:
+            raise HTTPException(403)
+        db.execute(
+            text("INSERT INTO sessions VALUES (:digest,:user,:login,:expires,:origin)"),
+            dict(
+                digest=digest(session),
+                user=row["user_id"],
+                login=row["login"],
+                expires=now + 28800,
+                origin=where,
+            ),
+        )
+        audit(db, row["user_id"], "login.local")
+    response = RedirectResponse("/runs", 303)
+    response.set_cookie(LOCAL, session, max_age=28800, httponly=True, samesite="strict")
     return response
 
 

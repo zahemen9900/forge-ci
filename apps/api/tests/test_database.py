@@ -58,13 +58,13 @@ def test_migrations_upgrade_and_downgrade(db, tmp_path):
     command.upgrade(cfg, "head")
     command.upgrade(cfg, "head")
     with engine.connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0003_workers"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0004_actions"
     assert check_database_ready(engine) == DatabaseReadiness(True, "ok")
     assert check_database_ready(engine, tmp_path).detail == "migration_history_unavailable"
     versions = tmp_path / "versions"
     versions.mkdir()
-    (versions / "old.py").write_text("revision='0003_workers'\ndown_revision=None")
-    (versions / "new.py").write_text("revision='next'\ndown_revision='0003_workers'")
+    (versions / "old.py").write_text("revision='0004_actions'\ndown_revision=None")
+    (versions / "new.py").write_text("revision='next'\ndown_revision='0004_actions'")
     assert check_database_ready(engine, tmp_path).detail == "migrations_not_applied"
     command.downgrade(cfg, "base")
     with engine.begin() as conn:

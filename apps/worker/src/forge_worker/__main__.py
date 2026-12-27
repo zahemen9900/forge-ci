@@ -3,6 +3,7 @@
 import fcntl
 import os
 import signal
+import sys
 import time
 from pathlib import Path
 from types import FrameType
@@ -10,6 +11,7 @@ from types import FrameType
 import httpx
 
 from .docker import Docker
+from .runner import Runner
 from .worker import Worker, require
 
 
@@ -35,14 +37,21 @@ def main() -> None:
     with httpx.Client(
         base_url=url, headers={"Authorization": "Bearer " + token}, trust_env=False, timeout=5
     ) as client:
-        worker = Worker(client, Docker(), caps)
+        host = Docker()
+        loops: list[Runner | Worker] = [Runner(client, host)]
+        if os.getenv("FORGE_WORKER_NATIVE") == "1":
+            loops.append(Worker(client, host, caps))
         while True:
-            try:
-                if worker.once():
-                    continue
-            except httpx.HTTPError:
-                worker.registered = False
-            time.sleep(5)
+            busy = False
+            for loop in loops:
+                try:
+                    busy = loop.once() or busy
+                except httpx.HTTPError as exc:
+                    print(f"API unavailable: {type(exc).__name__}", file=sys.stderr, flush=True)
+                    if isinstance(loop, Worker):
+                        loop.registered = False
+            if not busy:
+                time.sleep(5)
 
 
 if __name__ == "__main__":

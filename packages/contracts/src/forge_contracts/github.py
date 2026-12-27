@@ -14,6 +14,7 @@ Scope = Literal["read", "sync"]
 
 class SessionInfo(BaseModel):
     configured: bool
+    github: bool = False
     login: str | None = None
     csrf: str | None = None
     cache_id: str | None = None

@@ -11,6 +11,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+SOURCE_LIMIT = 128 << 20
 Id = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
 Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
 Commit = Annotated[str, Field(pattern="^[a-f0-9]{40}$")]
@@ -73,6 +74,7 @@ class Job(Contract):
     memory_mb: int = Field(default=3072, ge=32, le=4096)
     storage_mb: int = Field(default=512, ge=16, le=4096)
     timeout: int = Field(default=1200, ge=1, le=2400)
+    network: Literal["none", "internet"] = "none"
     needs: list[Id] = Field(default_factory=list)
     matrix: dict[Variable, list[Scalar]] = Field(default_factory=dict, max_length=8)
 
@@ -169,6 +171,24 @@ class Registration(Contract):
     ready: bool
     free_mb: int = Field(ge=0, lt=2**63)
     reason: Literal["ok", "ready", "pressure", "containment", "runtime"]
+
+
+class RunnerGrant(Contract):
+    """A one-job GitHub runner. The configuration is secret and never stored."""
+
+    id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+    project: int = Field(gt=0, lt=2**63)
+    timeout: int = Field(ge=60, le=21600)
+    config: Annotated[str, Field(pattern=r"^[A-Za-z0-9+/=_-]+$", max_length=65536, repr=False)]
+
+
+class RunnerPoll(Contract):
+    mode: Literal["active", "paused", "draining"]
+    runner: RunnerGrant | None = None
+
+
+class RunnerResult(Contract):
+    status: End
 
 
 class StepResult(Contract):

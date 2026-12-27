@@ -172,11 +172,16 @@ def mutate(request: Request, rid: str, action: Literal["cancel", "retry"]) -> Ru
 def workers(request: Request, project_id: int) -> list[Row]:
     with request.app.state.engine.connect() as db:
         access(request, db, project_id)
-        if not request.app.state.settings.scheduler:
-            return []
-        ids = {w.id for w in settings(request).workers if w.project == project_id}
+        cfg = request.app.state.settings
+        ids = (
+            {w.id for w in cfg.scheduler.workers if w.project == project_id}
+            if cfg.scheduler
+            else set()
+        )
+        if cfg.actions:
+            ids |= {w.id for w in cfg.actions.workers}
         result = []
-        for w in rows(db, "SELECT * FROM workers WHERE project=:p", p=project_id):
+        for w in rows(db, "SELECT * FROM workers WHERE project IN (:p,0)", p=project_id):
             if w["id"] in ids:
                 info = Registration.model_validate_json(w.pop("info"))
                 result.append(
@@ -193,7 +198,7 @@ def control(
         who, p = access(request, db, project_id, "admin")
         mode = {"pause": "paused", "drain": "draining", "resume": "active"}[action]
         if not db.execute(
-            text("UPDATE workers SET mode=:m WHERE project=:p AND id=:w"),
+            text("UPDATE workers SET mode=:m WHERE project IN (:p,0) AND id=:w"),
             dict(m=mode, p=p.id, w=worker),
         ).rowcount:
             raise HTTPException(404)

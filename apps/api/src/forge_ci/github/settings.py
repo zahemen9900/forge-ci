@@ -29,6 +29,8 @@ class GitHub(BaseModel, extra="forbid"):
     projects: list[Project] = Field(min_length=1)
     private_key: Path | None = None
     client_id: str | None = None
+    owner: PositiveInt | None = None
+    owner_login: str = Field(default="owner", pattern="^[A-Za-z0-9-]{1,64}$")
     client_secret: SecretStr | None = None
 
     @model_validator(mode="after")
