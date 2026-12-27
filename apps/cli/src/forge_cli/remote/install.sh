@@ -334,12 +334,16 @@ Wants=network-online.target
 User=$API_USER
 Group=$API_USER
 Slice=forge-ci.slice
+# Stay responsive while a job uses the rest of the CI budget.
+CPUWeight=1000
 WorkingDirectory=$DATA
 EnvironmentFile=$ETC/api.env
 EnvironmentFile=-$ETC/github.env
 EnvironmentFile=-$ETC/host.env
 ExecStartPre=$OPT/venv/bin/python -m forge_ci.migrations upgrade head
 ExecStart=$OPT/venv/bin/python -m forge_ci
+# Migrations on a small, busy VPS can take longer than the default 90 seconds.
+TimeoutStartSec=600
 Restart=on-failure
 RestartSec=5
 UMask=0077
@@ -370,6 +374,8 @@ RequiresMountsFor=$STORE
 User=$RUN_USER
 Group=$RUN_USER
 Slice=forge-ci.slice
+# Stay responsive while a job uses the rest of the CI budget.
+CPUWeight=1000
 WorkingDirectory=$STORE
 Environment=XDG_RUNTIME_DIR=/run/user/$RUN_UID
 EnvironmentFile=$ETC/worker.env

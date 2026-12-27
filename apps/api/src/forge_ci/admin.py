@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import secrets
 import shutil
 import sys
 from pathlib import Path
@@ -57,7 +58,8 @@ def configure(raw: dict[str, Any], etc: Path) -> str:
             app_id=positive(raw["id"]),
             client_id=label(raw["client_id"]),
             client_secret=label(raw["client_secret"]),
-            webhook_secret=label(raw["webhook_secret"]),
+            # GitHub may send none, because the App has no active webhook.
+            webhook_secret=label(raw["webhook_secret"] or secrets.token_urlsafe(48)),
             private_key=str(key),
             owner=positive(raw["admin"]["id"]),
             owner_login=label(raw["admin"]["login"]),

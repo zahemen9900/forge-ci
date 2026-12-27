@@ -124,6 +124,13 @@ def test_permissions_match_what_the_api_requests():
         assert levels.index(PERMISSIONS[name]) >= levels.index(level)
 
 
+def test_app_without_a_webhook_secret_is_accepted(tmp_path):
+    raw = app(None) | {"admin": {"id": 7, "login": "sam"}, "webhook_secret": None}
+    admin.configure(raw, tmp_path)
+    cfg = GitHub.model_validate(admin.load(tmp_path))
+    assert len(cfg.webhook_secret.get_secret_value()) >= 32
+
+
 def test_admin_enables_only_private_repositories(monkeypatch, tmp_path):
     raw = app(None) | {"admin": {"id": 7, "login": "sam"}}
     assert admin.configure(raw, tmp_path) == "https://github.com/apps/forge-x/installations/new"

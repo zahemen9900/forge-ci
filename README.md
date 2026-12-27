@@ -11,6 +11,7 @@ Install one command on your computer and point it at your VPS. Then change `runs
 - A VPS with Ubuntu 22.04, Ubuntu 24.04 or Debian 12, on x86-64 with cgroup v2.
 - At least 2 cores, 2 GiB of RAM and about 20 GiB of free disk.
 - SSH access with `sudo`.
+- Docker's own packages or no Docker at all. If `docker.io` from Ubuntu or Debian is installed, setup stops, because replacing it could stop your containers.
 - A **private** GitHub repository. Public ones are refused because a stranger's pull request could run code on your VPS.
 
 ## Set it up
