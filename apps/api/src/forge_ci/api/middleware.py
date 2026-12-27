@@ -27,6 +27,9 @@ class RequestIdMiddleware:
             if message["type"] == "http.response.start":
                 started = True
                 MutableHeaders(scope=message)["X-Request-ID"] = request_id
+                if scope["path"].startswith("/api/"):
+                    MutableHeaders(scope=message)["Cache-Control"] = "private, no-store"
+                    MutableHeaders(scope=message)["Referrer-Policy"] = "no-referrer"
             await send(message)
 
         try:

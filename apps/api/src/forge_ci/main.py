@@ -12,7 +12,7 @@ from .api.health import router
 from .api.middleware import RequestIdMiddleware
 from .config import Settings
 from .database.engine import create_db_engine, create_session_factory
-from .github import inbox
+from .github import auth, inbox, projects
 from .github.sync import consume
 
 
@@ -52,4 +52,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.add_exception_handler(exc, error_response)
     app.include_router(router)
     app.include_router(inbox.router)
+    app.include_router(auth.router)
+    app.include_router(projects.router)
     return app

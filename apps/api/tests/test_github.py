@@ -196,3 +196,122 @@ def test_expired_claim_and_late_removal(client):
     send(client, dict(installation={"id": 1}, action="deleted"), "installation")
     finish(engine, old, client.app.state.settings.github.projects[0], [], None, None)
     assert not rows(client, "select active from projects")[0]["active"]
+
+
+def login(client, uid=42, wrong=False):
+    from urllib.parse import parse_qs, urlsplit
+
+    import httpx
+
+    settings = client.app.state.settings
+    settings.public_base_url = "https://ci.example.test"
+    settings.github.client_id = "fixture-client"
+    from pydantic import SecretStr
+
+    settings.github.client_secret = SecretStr("fixture-only")
+
+    def oauth(req):
+        if req.url.path == "/login/oauth/access_token":
+            assert b"code_verifier=" in req.content
+            return httpx.Response(200, json={"access_token": "user-fixture"})
+        assert req.url.path == "/user" and req.headers["authorization"] == "Bearer user-fixture"
+        return httpx.Response(200, json={"id": uid, "login": "alice"})
+
+    client.app.state.oauth_transport = httpx.MockTransport(oauth)
+    start = client.get("/api/v1/auth/github", follow_redirects=False)
+    assert start.status_code == 302
+    query = parse_qs(urlsplit(start.headers["location"]).query)
+    assert query["code_challenge_method"] == ["S256"]
+    url = "/api/v1/auth/callback?code=abc&state=" + query["state"][0]
+    if wrong:
+        client.cookies.clear()
+    result = client.get(url, follow_redirects=False)
+    if wrong or uid == 99:
+        assert result.status_code == 403
+        return
+    assert result.status_code == 303
+    assert "HttpOnly" in result.headers["set-cookie"] and "Secure" in result.headers["set-cookie"]
+    assert client.get(url, follow_redirects=False).status_code == 403
+    session = client.get("/api/v1/session").json()
+    return {"X-CSRF-Token": session["csrf"], "Origin": settings.public_base_url}
+
+
+PROJECT = "/api/v1/projects/11"
+
+
+def test_auth(client):
+    assert client.get("/api/v1/projects").status_code == 401
+    login(client, wrong=True)
+    login(client, 99)
+    send(client)
+    reconcile(client)
+    headers = login(client, 43)
+    assert len(client.get("/api/v1/projects").json()) == 1
+    assert client.get("/api/v1/projects/12").status_code == 404
+    r = client.get(PROJECT + "/pulls/7")
+    assert r.json()["head_sha"] == SHA and r.json()["executed_sha"] is None
+    assert "no-store" in r.headers["cache-control"]
+    assert client.post(PROJECT + "/sync", headers=headers).status_code == 403
+    assert client.post("/api/v1/auth/logout").status_code == 403
+    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 204
+    assert client.get(PROJECT).status_code == 401
+
+
+def test_keys(client):
+    send(client)
+    reconcile(client)
+    headers = login(client)
+    url = PROJECT + "/credentials"
+    assert client.post(url, json={"scope": "read"}).status_code == 403
+    key = client.post(url, headers=headers, json={"scope": "read"}).json()
+    auth = {"Authorization": "Bearer " + key["token"]}
+    assert key["token"] not in str(rows(client, "select * from credentials"))
+    assert client.get(PROJECT + "/pulls", headers=auth).json()[0]["number"] == 7
+    assert client.get("/api/v1/projects/12", headers=auth).status_code == 404
+    assert client.post(PROJECT + "/sync", headers=auth).status_code == 403
+    assert client.post(url, headers=auth, json={"scope": "sync"}).status_code == 403
+    rotated = client.post(url + "/" + key["id"] + "/rotate", headers=headers).json()
+    assert client.get(PROJECT, headers=auth).status_code == 401
+    auth = {"Authorization": "Bearer " + rotated["token"]}
+    assert client.get(PROJECT, headers=auth).status_code == 200
+    assert client.delete(url + "/" + rotated["id"], headers=headers).status_code == 204
+    assert client.get(PROJECT, headers=auth).status_code == 401
+    assert len(rows(client, "select * from audit")) >= 4
+
+
+def test_maintainer(client):
+    headers = login(client, 44)
+    assert (
+        client.post(PROJECT + "/credentials", headers=headers, json={"scope": "sync"}).status_code
+        == 403
+    )
+    assert client.post(PROJECT + "/sync", headers=headers).status_code == 202
+    reconcile(client)
+    assert client.get(PROJECT + "/pulls").json()[0]["number"] == 7
+    send(client, dict(installation={"id": 1}, action="suspend"), "installation")
+    assert client.get(PROJECT + "/pulls").status_code == 404
+
+
+def test_sync_role_and_revocation(client):
+    headers = login(client)
+    key = client.post(PROJECT + "/credentials", headers=headers, json={"scope": "sync"}).json()
+    auth = {"Authorization": "Bearer " + key["token"], "Idempotency-Key": "refresh"}
+    assert client.post(PROJECT + "/sync", headers=auth).status_code == 202
+    assert client.post(PROJECT + "/sync", headers=auth).json()["duplicate"]
+    assert len(rows(client)) == 1
+    client.app.state.settings.github.projects[0].members[42] = "viewer"
+    assert client.post(PROJECT + "/sync", headers=auth).status_code == 403
+    assert client.post(PROJECT + "/sync", headers=headers).status_code == 403
+
+
+def test_state_replay_and_expiration(client):
+    headers = login(client)
+    assert (
+        client.post(
+            PROJECT + "/sync", headers={**headers, "Origin": "https://bad.example"}
+        ).status_code
+        == 403
+    )
+    with client.app.state.engine.begin() as db:
+        db.execute(text("update sessions set expires=0"))
+    assert client.get(PROJECT).status_code == 401

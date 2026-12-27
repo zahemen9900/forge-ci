@@ -7,3 +7,50 @@ Role = Literal["viewer", "maintainer", "administrator"]
 
 class Receipt(BaseModel, extra="forbid"):
     duplicate: bool
+
+
+Scope = Literal["read", "sync"]
+
+
+class SessionInfo(BaseModel):
+    configured: bool
+    login: str | None = None
+    csrf: str | None = None
+
+
+class ProjectInfo(BaseModel):
+    id: int
+    name: str
+    role: Role
+    active: bool
+    synced: int | None
+    sync_status: str | None
+    failure: str | None
+
+
+class PullInfo(BaseModel):
+    number: int
+    title: str
+    author: str
+    state: Literal["open", "closed"]
+    draft: bool
+    head_sha: str
+    base_sha: str
+    ref: str
+    fork: bool
+    executed_sha: None = None
+    simulated_lanes: list[str]
+
+
+class KeyRequest(BaseModel, extra="forbid"):
+    scope: Scope
+
+
+class KeyInfo(BaseModel):
+    id: str
+    scope: Scope
+    expires: int
+
+
+class IssuedKey(KeyInfo):
+    token: str
