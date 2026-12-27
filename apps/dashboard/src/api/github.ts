@@ -20,7 +20,12 @@ export type Pull = {
   draft: boolean;
   simulated_lanes: string[];
 };
-type Session = { configured: boolean; login?: string; csrf?: string };
+type Session = {
+  cache_id?: string;
+  configured: boolean;
+  login?: string;
+  csrf?: string;
+};
 
 export function api<T>(path: string): Promise<T>;
 export function api(path: string, csrf: string | undefined): Promise<void>;

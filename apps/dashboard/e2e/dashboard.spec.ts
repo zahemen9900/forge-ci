@@ -51,7 +51,12 @@ test("private projects, role changes, exact identity and logout", async ({
   await page.route("**/api/v1/session", (route) =>
     route.fulfill({
       json: authenticated
-        ? { configured: true, login: "alice", csrf: "test-only" }
+        ? {
+            configured: true,
+            login: "alice",
+            csrf: "test-only",
+            cache_id: "fixture-account",
+          }
         : { configured: true },
     }),
   );
@@ -143,9 +148,61 @@ test("private projects, role changes, exact identity and logout", async ({
   await page.getByLabel("Repository").selectOption("12");
   await expect(page.getByText("No pull requests yet")).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(0);
+  await page.getByLabel("Repository").selectOption("11");
+  await expect(page.getByText("Improve retrieval tests")).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(
     page.getByRole("link", { name: "Sign in with GitHub" }),
   ).toBeVisible();
   await expect(page.getByText("Improve retrieval tests")).toHaveCount(0);
+});
+
+test("switching accounts hides cached projects before the next response", async ({
+  page,
+}) => {
+  let user = "alice";
+  await page.clock.install();
+  await page.route("**/api/v1/session", (route) =>
+    route.fulfill({
+      json: { configured: true, login: user, csrf: user, cache_id: user },
+    }),
+  );
+  await page.route("**/api/v1/projects", (route) =>
+    route.fulfill({
+      json: [{ id: 11, name: "private/alpha", role: "viewer", active: true }],
+    }),
+  );
+  await page.route("**/api/v1/projects/11/pulls*", (route) =>
+    route.fulfill({
+      json: [
+        {
+          title: "Private change",
+          head_sha: "a".repeat(40),
+          number: 1,
+          simulated_lanes: [],
+        },
+      ],
+    }),
+  );
+  await page.goto("/pulls");
+  await expect(page.getByText("Private change")).toBeVisible();
+  user = "bob";
+  let release!: () => void;
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/projects", async (route) => {
+    await delay;
+    await route.fulfill({ json: [] });
+  });
+  await page.clock.fastForward(31000);
+  try {
+    await expect(page.locator(".account")).toContainText("@bob");
+    await expect(page.getByText("Private change")).toHaveCount(0, {
+      timeout: 900,
+    });
+    await expect(page.getByLabel("Repository")).toHaveCount(0);
+  } finally {
+    release();
+  }
 });

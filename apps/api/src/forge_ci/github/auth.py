@@ -245,7 +245,9 @@ def session_info(request: Request) -> SessionInfo:
             who = actor(request, db)
     except HTTPException:
         return SessionInfo(configured=configured)
-    return SessionInfo(configured=configured, login=who.login, csrf=who.csrf)
+    return SessionInfo(
+        configured=configured, login=who.login, csrf=who.csrf, cache_id=digest("cache:" + who.csrf)
+    )
 
 
 @router.post("/auth/logout", status_code=204)

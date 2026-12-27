@@ -162,7 +162,12 @@ def ingest(
                 else [data["repository"]]
             )
             names = {positive(repo["id"]): repo["full_name"] for repo in repos}
-            projects = [p for p in projects if names.get(p.id) == p.name]
+            # Removal must still take effect after a transfer or rename.
+            projects = [
+                p
+                for p in projects
+                if p.id in names and (action == "removed" or names[p.id] == p.name)
+            ]
         if not projects:
             raise HTTPException(403)
         fields = identity(data, event, cfg)

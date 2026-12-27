@@ -38,7 +38,7 @@ def checked(response: httpx.Response) -> Any:
         delay = int(headers.get("retry-after", "60"))
         reset = int(headers.get("x-ratelimit-reset", "0")) - int(time.time())
         raise SyncFailure("rate_limited", max(delay, reset))
-    if response.status_code in (403, 404, 422):
+    if response.is_redirect or response.status_code in (403, 404, 422):
         raise SyncFailure("access_denied")
     return response.raise_for_status().json()
 

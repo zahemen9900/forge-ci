@@ -16,6 +16,7 @@ class SessionInfo(BaseModel):
     configured: bool
     login: str | None = None
     csrf: str | None = None
+    cache_id: str | None = None
 
 
 class ProjectInfo(BaseModel):

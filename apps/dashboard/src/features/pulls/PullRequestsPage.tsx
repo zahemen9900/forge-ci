@@ -22,8 +22,12 @@ export function PullRequestsPage() {
         <p role="status">Checking session…</p>
       ) : session.isError ? (
         <p role="alert">Unable to verify access. Check your connection.</p>
-      ) : session.data.login && session.data.csrf ? (
-        <Projects key={session.data.csrf} csrf={session.data.csrf} />
+      ) : session.data.login && session.data.csrf && session.data.cache_id ? (
+        <Projects
+          key={session.data.cache_id}
+          cacheId={session.data.cache_id}
+          csrf={session.data.csrf}
+        />
       ) : (
         <Empty />
       )}
@@ -31,10 +35,10 @@ export function PullRequestsPage() {
   );
 }
 
-function Projects({ csrf }: { csrf: string }) {
+function Projects({ csrf, cacheId }: { csrf: string; cacheId: string }) {
   const [params, setParams] = useSearchParams();
   const projects = useQuery({
-    queryKey: ["private", "projects"],
+    queryKey: ["private", cacheId, "projects"],
     queryFn: () => api<Project[]>("projects"),
     retry: false,
     gcTime: 0,
@@ -64,11 +68,24 @@ function Projects({ csrf }: { csrf: string }) {
           ))}
         </select>
       </label>
-      <Repository project={selected} key={selected.id} csrf={csrf} />
+      <Repository
+        cacheId={cacheId}
+        project={selected}
+        key={selected.id}
+        csrf={csrf}
+      />
     </>
   );
 }
-function Repository({ project, csrf }: { project: Project; csrf: string }) {
+function Repository({
+  project,
+  csrf,
+  cacheId,
+}: {
+  project: Project;
+  csrf: string;
+  cacheId: string;
+}) {
   const cache = useQueryClient();
   const root = "projects/" + project.id;
   const refresh = useMutation({
@@ -103,7 +120,7 @@ function Repository({ project, csrf }: { project: Project; csrf: string }) {
         <p role="alert">Refresh failed. Check access and try again.</p>
       )}
       {project.active ? (
-        <PullList project={project} />
+        <PullList cacheId={cacheId} project={project} />
       ) : (
         <EmptyState
           title="Repository unavailable"
@@ -113,11 +130,11 @@ function Repository({ project, csrf }: { project: Project; csrf: string }) {
     </>
   );
 }
-function PullList({ project }: { project: Project }) {
+function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
   const [offset, setOffset] = useState(0);
   const size = 25;
   const pulls = useQuery({
-    queryKey: ["private", project.id, project.synced, offset],
+    queryKey: ["private", cacheId, project.id, project.synced, offset],
     queryFn: () =>
       api<Pull[]>(
         "projects/" + project.id + "/pulls?limit=26&offset=" + offset,

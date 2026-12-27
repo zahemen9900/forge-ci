@@ -386,3 +386,46 @@ def test_baseline_upgrade_preserves_data(tmp_path, monkeypatch):
     command.upgrade(cfg, "head")
     assert db.execute("SELECT value FROM existing_data").fetchone() == ("preserved",)
     db.close()
+
+
+def test_renamed_removal(client):
+    send(client)
+    reconcile(client)
+    login(client)
+    assert client.get(PROJECT + "/pulls/7").status_code == 200
+    removed = dict(
+        installation={"id": 1},
+        action="removed",
+        repositories_removed=[dict(REPO, full_name="new/owner")],
+    )
+    assert send(client, removed, "installation_repositories").status_code == 202
+    assert client.get(PROJECT + "/pulls/7").status_code == 404
+
+
+def test_renamed_repository_denied(client):
+    send(client)
+    reconcile(client)
+    send(client)
+    reconcile(client, failure=301)
+    assert not rows(client, "SELECT active FROM projects")[0]["active"]
+
+
+@pytest.mark.parametrize("lanes", [["unit", "unit"], [" "], [""], ["unit", "unit "]])
+def test_invalid_lanes(lanes):
+    from forge_ci.github.settings import Project
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Project(id=11, name="acme/one", installation=1, members={}, lanes=lanes)
+
+
+def test_shared_cooldown(client):
+    send(client)
+    send(client)
+    reconcile(client, failure=429)
+    assert not reconcile(client)
+    assert [r["attempts"] for r in rows(client)] == [1, 0]
+    with client.app.state.engine.begin() as db:
+        db.execute(text("UPDATE deliveries SET due=0"))
+    assert reconcile(client)
+    assert reconcile(client)

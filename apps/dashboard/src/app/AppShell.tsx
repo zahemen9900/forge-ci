@@ -26,7 +26,8 @@ export function AppShell() {
   const cache = useQueryClient();
   const logout = useMutation({
     mutationFn: () => api("auth/logout", session.data?.csrf),
-    onSuccess: () => {
+    onSuccess: async () => {
+      await cache.cancelQueries({ queryKey: ["session"] });
       cache.removeQueries({ queryKey: ["private"] });
       cache.setQueryData(["session"], { configured: true });
     },

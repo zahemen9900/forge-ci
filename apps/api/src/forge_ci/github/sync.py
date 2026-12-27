@@ -25,8 +25,12 @@ def claim(engine: Engine) -> dict[str, Any] | None:
         row = (
             db.execute(
                 text("""UPDATE deliveries SET status='processing',attempts=attempts+1,
-            due=:deadline WHERE seq=(SELECT seq FROM deliveries WHERE
-            status IN ('pending','processing') AND due<=:now ORDER BY seq LIMIT 1)
+            due=:deadline WHERE seq=(SELECT d.seq FROM deliveries d
+            WHERE d.status IN ('pending','processing') AND d.due<=:now
+            AND NOT EXISTS (SELECT 1 FROM deliveries pause
+                WHERE pause.installation=d.installation AND pause.failure='rate_limited'
+                AND pause.due>:now)
+            ORDER BY d.seq LIMIT 1)
             RETURNING *"""),
                 dict(now=now, deadline=now + 180),
             )

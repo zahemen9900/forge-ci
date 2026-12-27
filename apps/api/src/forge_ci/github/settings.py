@@ -14,6 +14,14 @@ class Project(BaseModel, extra="forbid"):
         default_factory=lambda: ["Integration preview"], min_length=1, max_length=32
     )
 
+    @model_validator(mode="after")
+    def validate_lanes(self) -> Self:
+        if len(set(self.lanes)) != len(self.lanes) or any(
+            not lane or lane != lane.strip() or len(lane) > 80 for lane in self.lanes
+        ):
+            raise ValueError("Expected unique nonblank lane names without surrounding whitespace")
+        return self
+
 
 class GitHub(BaseModel, extra="forbid"):
     app_id: PositiveInt
