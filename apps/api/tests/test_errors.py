@@ -87,3 +87,16 @@ def test_real_server_logs(app, capfd, caplog):
             server.should_exit = True
             thread.join(5)
         assert "SENTINEL" not in "".join(capfd.readouterr()) + caplog.text + r.text
+
+
+def test_punctuation_in_http_status(app):
+    from fastapi import HTTPException
+
+    @app.get("/teapot")
+    def teapot():
+        raise HTTPException(418)
+
+    with TestClient(app) as client:
+        r = client.get("/teapot")
+        assert r.status_code == 418
+        assert r.json()["error"]["code"] == "im_a_teapot"

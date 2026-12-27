@@ -42,7 +42,7 @@ async def error_response(request: Request, exc: Exception) -> JSONResponse:
         405: "method_not_allowed",
         422: "validation_error",
         500: "internal_error",
-    }.get(status, message.lower().replace(" ", "_").replace("-", "_"))
+    }.get(status, HTTPStatus(status).name.lower() if status in HTTPStatus else "http_error")
     if status == 500:
         message = "Internal server error"
     body = ErrorResponse(
