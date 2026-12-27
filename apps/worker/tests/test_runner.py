@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from forge_worker import limits
+from forge_worker import limits, worker
 from forge_worker.docker import RUNNER_START, runner_flags, stream
 from forge_worker.runner import Runner
 from forge_worker.worker import Check, Write
@@ -124,3 +124,46 @@ def test_small_host_can_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(limits, "disk_reserve", lambda total: 0)
     monkeypatch.setattr(limits.os, "getloadavg", lambda: (0, 0, 0))
     assert not limits.pressure(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("replies", "grace", "survives"),
+    [
+        ([None, 503, 200, 200], 5.0, True),
+        ([None] * 40, 0.1, False),
+        ([401], 5.0, False),
+        ([409], 5.0, False),
+    ],
+    ids=["restart", "gone", "revoked", "replaced"],
+)
+def test_job_survives_a_short_api_restart(
+    monkeypatch: pytest.MonkeyPatch, replies: list[int | None], grace: float, survives: bool
+) -> None:
+    monkeypatch.setattr(worker, "HEARTBEAT_SECONDS", 0.02)
+    pending = list(replies)
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        code = pending.pop(0) if pending else 200
+        if code is None:
+            raise httpx.ConnectError("restarting")
+        return httpx.Response(code, json=dict(cancel=False))
+
+    with httpx.Client(transport=httpx.MockTransport(handle), base_url="https://test") as client:
+        lease = worker.Lease(client, "runners/x", 60, grace)
+        lease.thread.start()
+        lease.thread.join(0.4)
+        assert lease.thread.is_alive() is survives
+        lease.stop.set()
+        lease.thread.join()
+    if survives:
+        lease.check()
+    else:
+        with pytest.raises(worker.Lost):
+            lease.check()
+
+
+def test_grace_is_shorter_than_the_api_lease() -> None:
+    from forge_worker.runner import GRACE
+
+    # One more heartbeat and its timeout can pass after the grace check.
+    assert GRACE + worker.HEARTBEAT_SECONDS + 5 < 90

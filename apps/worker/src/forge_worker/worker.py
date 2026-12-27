@@ -111,8 +111,11 @@ class Lines:
 
 
 class Lease:
-    def __init__(self, client: httpx.Client, path: str, timeout: int):
+    def __init__(self, client: httpx.Client, path: str, timeout: int, grace: float = 0):
         self.client = client
+        # How long the API may be away, for example while it restarts. This must stay
+        # shorter than the API's own lease so two workers can never hold one job.
+        self.grace = grace
         self.path = f"{PREFIX}/{path}"
         self.deadline = time.monotonic() + timeout
         self.stop = threading.Event()
@@ -132,8 +135,15 @@ class Lease:
 
     def monitor(self) -> None:
         try:
+            seen = time.monotonic()
             while not self.stop.wait(HEARTBEAT_SECONDS):
-                self.post("heartbeat")
+                try:
+                    self.post("heartbeat")
+                    seen = time.monotonic()
+                except httpx.HTTPError as exc:
+                    denied = isinstance(exc, httpx.HTTPStatusError) and exc.response.is_client_error
+                    if denied or time.monotonic() - seen > self.grace:
+                        raise
         except Exception as exc:
             self.failure = exc if isinstance(exc, Canceled) else Lost()
 
