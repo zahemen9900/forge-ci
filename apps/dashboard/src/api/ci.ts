@@ -70,6 +70,17 @@ export type ActionsView = {
   jobs: ActionsJob[];
 };
 
+const results: Record<string, string> = {
+  success: "succeeded",
+  failure: "failed",
+  cancelled: "canceled",
+};
+export function jobStatus(job: ActionsJob) {
+  if (job.status === "in_progress") return "running";
+  if (job.status !== "completed") return job.runnable ? "queued" : "blocked";
+  return results[job.conclusion ?? ""] ?? job.conclusion ?? "canceled";
+}
+
 export const terminal = (status: string) =>
   [
     "succeeded",

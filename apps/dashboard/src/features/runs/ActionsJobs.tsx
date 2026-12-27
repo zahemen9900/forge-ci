@@ -1,6 +1,11 @@
 import { ExternalLink } from "lucide-react";
 import { Badge } from "../../components/ProjectPage";
-import { stamp, type ActionsJob, type ActionsView } from "../../api/ci";
+import {
+  jobStatus,
+  stamp,
+  type ActionsJob,
+  type ActionsView,
+} from "../../api/ci";
 
 const failures: Record<string, string> = {
   public_repository:
@@ -10,16 +15,6 @@ const failures: Record<string, string> = {
   rate_limited: "GitHub is limiting requests. Forge CI will retry shortly.",
   provider_error: "GitHub could not be reached. Forge CI will keep retrying.",
 };
-const results: Record<string, string> = {
-  success: "succeeded",
-  failure: "failed",
-  cancelled: "canceled",
-};
-function state(job: ActionsJob) {
-  if (job.status === "in_progress") return "running";
-  if (job.status !== "completed") return job.runnable ? "queued" : "blocked";
-  return results[job.conclusion ?? ""] ?? job.conclusion ?? "canceled";
-}
 function duration(job: ActionsJob) {
   if (!job.started || !job.completed) return "";
   const total = Math.max(0, job.completed - job.started);
@@ -51,14 +46,14 @@ export function ActionsJobs({ data }: { data: ActionsView }) {
                   {stamp(job.started ?? job.created)}
                   {duration(job)}
                 </small>
-                {state(job) === "blocked" && (
+                {jobStatus(job) === "blocked" && (
                   <small>
                     Not picked up: it comes from a fork or asks for a label this
                     VPS does not have.
                   </small>
                 )}
               </div>
-              <Badge status={state(job)} />
+              <Badge status={jobStatus(job)} />
             </li>
           ))}
         </ul>

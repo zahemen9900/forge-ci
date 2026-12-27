@@ -1,0 +1,31 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { expect, it, vi } from "vitest";
+import { OverviewPage } from "./OverviewPage";
+
+it("shows real worker and job state after sign-in", async () => {
+  const replies: [string, unknown][] = [
+    ["/session", { login: "sam", csrf: "x", cache_id: "sam" }],
+    ["/projects", [{ id: 5, name: "a/b", active: true, role: "viewer" }]],
+    ["/projects/5/actions", { enabled: true, runs_on: ["forge"], jobs: [] }],
+    [
+      "/workers?project_id=5",
+      [{ id: "vps", online: true, ready: false, reason: "pressure" }],
+    ],
+    ["/storage?project_id=5", { logs: 1024, artifacts: 0, cache: 0 }],
+  ];
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json(replies.find(([path]) => url.endsWith(path))?.[1] ?? {}),
+  );
+  render(
+    <MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <OverviewPage />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("vps: pressure")).toBeVisible();
+  expect(await screen.findByText("runs-on: [forge]")).toBeVisible();
+  expect(screen.queryByText(/Awaiting data|No workers/)).toBeNull();
+});

@@ -23,7 +23,7 @@ beforeEach(() => {
     </MemoryRouter>,
   );
 });
-it("shows navigation and overview", () => {
+it("shows navigation and overview", async () => {
   expect(screen.getByText("Forge CI")).toBeVisible();
   for (const name of [
     "Overview",
@@ -42,7 +42,7 @@ it("shows navigation and overview", () => {
     "Workers",
     "Storage",
   ])
-    expect(screen.getByRole("heading", { name })).toBeVisible();
+    expect(await screen.findByRole("heading", { name })).toBeVisible();
 });
 it("navigates all pages", async () => {
   const user = userEvent.setup();
@@ -50,7 +50,7 @@ it("navigates all pages", async () => {
     ["Pull requests", "No pull requests yet"],
     ["Runs", "No runs yet"],
     ["Workers", "No workers registered"],
-    ["Settings", "Setup pending"],
+    ["Settings", "forge connect"],
   ]) {
     await user.click(screen.getByRole("link", { name }));
     expect(screen.getByRole("heading", { name })).toBeVisible();
