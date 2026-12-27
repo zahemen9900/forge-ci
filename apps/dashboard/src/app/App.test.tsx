@@ -1,12 +1,25 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { it, expect, beforeEach } from "vitest";
+import { it, expect, beforeEach, vi } from "vitest";
 import { App } from "./App";
 beforeEach(() => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      status: "ok",
+      checks: [{ name: "database", status: "ok", detail: null }],
+    }),
+  );
   render(
     <MemoryRouter>
-      <App />
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <App />
+      </QueryClientProvider>
     </MemoryRouter>,
   );
 });

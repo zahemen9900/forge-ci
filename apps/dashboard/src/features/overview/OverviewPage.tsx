@@ -1,3 +1,4 @@
+import { HealthCard } from "../health/HealthCard";
 import {
   Activity,
   ListOrdered,
@@ -19,6 +20,7 @@ export function OverviewPage() {
         <h1>Overview</h1>
         <span className="tag">Local workspace</span>
       </div>
+      <HealthCard />
       <div className="metrics">
         {metrics.map(([label, Icon]) => (
           <section key={label}>

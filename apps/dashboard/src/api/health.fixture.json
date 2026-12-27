@@ -1,0 +1,75 @@
+{
+  "good": {
+    "status": "ok",
+    "checks": [
+      {
+        "name": "database",
+        "status": "ok",
+        "detail": null
+      }
+    ]
+  },
+  "degraded": {
+    "status": "unavailable",
+    "checks": [
+      {
+        "name": "database",
+        "status": "unavailable",
+        "detail": "migrations_not_applied"
+      }
+    ]
+  },
+  "schemas": {
+    "HealthCheck": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ok", "unavailable"],
+          "title": "Status"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Detail"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": ["name", "status"],
+      "title": "HealthCheck"
+    },
+    "ReadyHealthResponse": {
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["ok", "unavailable"],
+          "title": "Status"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/components/schemas/HealthCheck"
+          },
+          "type": "array",
+          "title": "Checks"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": ["status", "checks"],
+      "title": "ReadyHealthResponse"
+    }
+  }
+}

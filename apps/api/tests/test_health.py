@@ -65,3 +65,23 @@ def test_live_during_probe(monkeypatch, migrated_app):
         finally:
             release.set()
             thread.join()
+
+
+def test_dashboard_fixture_contract(unmigrated_app):
+    import json
+    from pathlib import Path
+
+    from alembic import command
+    from forge_ci.migrations import migration_config
+
+    fixture = Path(__file__).resolve().parents[2] / "dashboard/src/api/health.fixture.json"
+    with TestClient(unmigrated_app[0]) as client:
+        schema = client.get("/api/v1/openapi.json").json()["components"]["schemas"]
+        degraded = client.get("/health/ready").json()
+        command.upgrade(migration_config(), "head")
+        good = client.get("/health/ready").json()
+        assert json.loads(fixture.read_text()) == {
+            "good": good,
+            "degraded": degraded,
+            "schemas": {key: schema[key] for key in ["HealthCheck", "ReadyHealthResponse"]},
+        }

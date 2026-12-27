@@ -285,3 +285,59 @@ p {
     scroll-behavior: auto;
   }
 }
+.health {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 18px 23px;
+}
+.health b {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--sub);
+}
+.health b:before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 10%, transparent);
+}
+.operational b {
+  color: var(--green);
+}
+.degraded b,
+.unreachable b {
+  color: var(--amber);
+}
+.health > div {
+  margin-left: auto;
+  color: var(--sub);
+  font:
+    13px ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+}
+.health small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+}
+@media (max-width: 650px) {
+  .health {
+    flex-wrap: wrap;
+    padding: 16px;
+    justify-content: space-between;
+  }
+  .health > div {
+    width: 100%;
+  }
+  .health > div:empty {
+    display: none;
+  }
+}
