@@ -1,0 +1,60 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { it, expect, beforeEach } from "vitest";
+import { App } from "./App";
+beforeEach(() => {
+  render(
+    <MemoryRouter>
+      <App />
+    </MemoryRouter>,
+  );
+});
+it("shows navigation and overview", () => {
+  expect(screen.getByText("Forge CI")).toBeVisible();
+  for (const name of [
+    "Overview",
+    "Pull requests",
+    "Runs",
+    "Workers",
+    "Settings",
+  ])
+    expect(screen.getByRole("link", { name })).toBeVisible();
+  for (const name of [
+    "Overview",
+    "Latest builds",
+    "Active runs",
+    "Queued work",
+    "Failed checks",
+    "Workers",
+    "Storage",
+  ])
+    expect(screen.getByRole("heading", { name })).toBeVisible();
+});
+it("navigates all pages", async () => {
+  const user = userEvent.setup();
+  for (const [name, copy] of [
+    ["Pull requests", "No pull requests yet"],
+    ["Runs", "No runs yet"],
+    ["Workers", "No workers registered"],
+    ["Settings", "Setup pending"],
+  ]) {
+    await user.click(screen.getByRole("link", { name }));
+    expect(screen.getByRole("heading", { name })).toBeVisible();
+    expect(screen.getByText(copy)).toBeVisible();
+  }
+});
+it("persists theme", async () => {
+  expect(document.documentElement.dataset.theme).toBe("light");
+  await userEvent.click(screen.getByRole("button", { name: /theme/i }));
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(localStorage.getItem("forge-ci.theme")).toBe("dark");
+});
+it("supports keyboard navigation", async () => {
+  const user = userEvent.setup();
+  await user.tab();
+  expect(screen.getByRole("link", { name: /skip/i })).toHaveFocus();
+  expect(document.activeElement).toHaveAttribute("href", "#main");
+  await user.tab();
+  expect(screen.getByRole("link", { name: "Overview" })).toHaveFocus();
+});

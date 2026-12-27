@@ -1,0 +1,24 @@
+import { Route, Routes } from "react-router-dom";
+import { AppShell } from "./AppShell";
+import { ThemeProvider } from "./theme";
+import { OverviewPage } from "../features/overview/OverviewPage";
+import { PullRequestsPage } from "../features/pulls/PullRequestsPage";
+import { RunsPage } from "../features/runs/RunsPage";
+import { WorkersPage } from "../features/workers/WorkersPage";
+import { SettingsPage } from "../features/settings/SettingsPage";
+export function App() {
+  return (
+    <ThemeProvider>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route index element={<OverviewPage />} />
+          <Route path="pulls" element={<PullRequestsPage />} />
+          <Route path="runs" element={<RunsPage />} />
+          <Route path="workers" element={<WorkersPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="*" element={<h1>Page not found</h1>} />
+        </Route>
+      </Routes>
+    </ThemeProvider>
+  );
+}
