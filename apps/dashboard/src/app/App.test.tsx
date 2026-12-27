@@ -54,7 +54,7 @@ it("navigates all pages", async () => {
   ]) {
     await user.click(screen.getByRole("link", { name }));
     expect(screen.getByRole("heading", { name })).toBeVisible();
-    expect(screen.getByText(copy)).toBeVisible();
+    expect(await screen.findByText(copy)).toBeVisible();
   }
 });
 it("persists theme", async () => {

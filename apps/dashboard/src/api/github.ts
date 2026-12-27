@@ -1,0 +1,55 @@
+import { useQuery } from "@tanstack/react-query";
+
+export type Project = {
+  id: number;
+  name: string;
+  active: boolean;
+  role: "administrator" | "maintainer" | "viewer";
+  synced: number | null;
+  sync_status: string | null;
+  failure: string | null;
+};
+export type Pull = {
+  number: number;
+  title: string;
+  author: string;
+  head_sha: string;
+  base_sha: string;
+  ref: string;
+  fork: boolean;
+  draft: boolean;
+  simulated_lanes: string[];
+};
+type Session = { configured: boolean; login?: string; csrf?: string };
+
+export function api<T>(path: string): Promise<T>;
+export function api(path: string, csrf: string | undefined): Promise<void>;
+export async function api(path: string, csrf?: string): Promise<unknown> {
+  const response = await fetch("/api/v1/" + path, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000),
+    ...(csrf
+      ? {
+          method: "POST",
+          headers: {
+            "X-CSRF-Token": csrf,
+            "Idempotency-Key": crypto.randomUUID(),
+          },
+        }
+      : {}),
+  });
+  if (!response.ok) throw Error("Request failed");
+  return response.status === 204 ? undefined : response.json();
+}
+
+export function useSession() {
+  return useQuery({
+    queryKey: ["session"],
+    queryFn: () => api<Session>("session"),
+    retry: false,
+    refetchOnWindowFocus: "always",
+    refetchInterval: 30000,
+    gcTime: 0,
+    staleTime: 10000,
+  });
+}

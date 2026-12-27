@@ -1,3 +1,5 @@
+import { useSession, api } from "../api/github";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { NavLink, Outlet } from "react-router-dom";
 import {
   LayoutGrid,
@@ -20,6 +22,17 @@ const pages = [
 ] as const;
 export function AppShell() {
   const { theme, toggle } = useTheme();
+  const session = useSession();
+  const cache = useQueryClient();
+  const logout = useMutation({
+    mutationFn: () => api("auth/logout", session.data?.csrf),
+    onSuccess: () => {
+      cache.removeQueries({ queryKey: ["private"] });
+      cache.setQueryData(["session"], { configured: true });
+    },
+  });
+  const user = session.data?.login;
+  const locked = session.data?.configured && !user;
   return (
     <>
       <a className="skip" href="#main">
@@ -52,7 +65,28 @@ export function AppShell() {
         </div>
       </header>
       <main id="main" tabIndex={-1}>
-        <Outlet />
+        {user && (
+          <div className="account">
+            @{user}
+            <button disabled={logout.isPending} onClick={() => logout.mutate()}>
+              Sign out
+            </button>
+            {logout.isError && (
+              <span role="alert">Could not sign out. Try again.</span>
+            )}
+          </div>
+        )}
+        {locked ? (
+          <div className="empty">
+            <h1>Forge CI</h1>
+            <p>Sign in to view your repositories.</p>
+            <a className="sign-in" href="/api/v1/auth/github">
+              Sign in with GitHub
+            </a>
+          </div>
+        ) : (
+          <Outlet />
+        )}
       </main>
     </>
   );

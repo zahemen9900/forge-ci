@@ -341,3 +341,125 @@ p {
     display: none;
   }
 }
+.account,
+.repo-tools,
+.repository {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: var(--sub);
+  margin-bottom: 16px;
+}
+.account {
+  justify-content: flex-end;
+  font-size: 13px;
+}
+.account button,
+.repo-tools button {
+  margin: 0;
+  gap: 7px;
+  padding: 8px 13px;
+}
+.repo-tools button:first-of-type {
+  margin-left: auto;
+}
+.repo-tools {
+  min-height: 40px;
+}
+.repo-tools > span:first-child {
+  text-transform: capitalize;
+  background: var(--tint);
+  color: var(--accent);
+  padding: 3px 10px;
+  border-radius: 6px;
+}
+.sign-in {
+  margin-top: 20px;
+  background: var(--accent);
+  color: var(--surface);
+}
+.repository select {
+  font: inherit;
+  padding: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  max-width: 100%;
+  background: var(--surface);
+  color: var(--ink);
+}
+.pulls {
+  padding: 0;
+}
+.pulls article {
+  padding: 22px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(100px, 25%);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.pulls article + article {
+  border-top: 1px solid var(--edge);
+}
+.pulls article > svg {
+  color: var(--green);
+  margin-top: 4px;
+}
+.pulls a {
+  padding: 0;
+  color: var(--ink);
+  font-size: 17px;
+  display: block;
+}
+.pulls a:hover {
+  text-decoration: underline;
+}
+.pulls p {
+  margin-top: 5px;
+}
+.pulls summary,
+.pulls dd {
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+  color: var(--accent);
+  margin: 7px 0 0;
+  cursor: pointer;
+}
+.pulls dt,
+.simulation {
+  color: var(--sub);
+  font-size: 13px;
+}
+.pulls dd {
+  margin: 0 0 6px;
+  color: var(--ink);
+  cursor: text;
+}
+.simulation {
+  text-align: right;
+}
+.simulation span {
+  color: var(--accent);
+  font-weight: 600;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+@media (max-width: 650px) {
+  .pulls article {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 16px;
+    gap: 10px;
+  }
+  .simulation {
+    grid-column: 2;
+    text-align: left;
+  }
+  .repo-tools {
+    gap: 7px;
+    font-size: 13px;
+  }
+}
