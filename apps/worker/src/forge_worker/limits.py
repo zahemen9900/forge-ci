@@ -92,8 +92,11 @@ def verify_firewall() -> None:
     with socket.create_server(("127.0.0.1", 0)) as server:
         try:
             socket.create_connection(server.getsockname(), timeout=1).close()
-        except OSError:
+        except ConnectionRefusedError:
+            # The port is open, so only the rules can refuse it.
             return
+        except OSError:
+            pass
     raise ValueError("job network rules are missing")
 
 

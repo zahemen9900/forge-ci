@@ -200,6 +200,11 @@ firewall() {
     echo "table inet forge_ci"
     echo "delete table inet forge_ci"
     echo "table inet forge_ci {"
+    # A reset fails at once. Other rejections leave a job waiting for a timeout.
+    echo "  chain refuse {"
+    echo "    meta l4proto tcp reject with tcp reset"
+    echo "    reject with icmpx type admin-prohibited"
+    echo "  }"
     # Match only packets owned by the runner account. Packets of closed sockets have
     # no owner, so a rule for "everyone else" would cut off other services.
     echo "  chain output {"
@@ -211,9 +216,9 @@ firewall() {
     [ -z "$dns6" ] || echo "    ip6 daddr { $dns6 } meta l4proto { tcp, udp } th dport 53 accept"
     echo "    ip daddr 127.0.0.1 tcp dport $PORT accept"
     # Traffic to any of the host's own addresses also leaves through lo.
-    echo "    oifname lo reject with icmpx type admin-prohibited"
-    echo "    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } reject with icmpx type admin-prohibited"
-    echo "    ip6 daddr { ::1, ::ffff:0:0/96, 64:ff9b::/96, fc00::/7, fe80::/10, ff00::/8 } reject with icmpx type admin-prohibited"
+    echo "    oifname lo jump refuse"
+    echo "    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } jump refuse"
+    echo "    ip6 daddr { ::1, ::ffff:0:0/96, 64:ff9b::/96, fc00::/7, fe80::/10, ff00::/8 } jump refuse"
     echo "  }"
     echo "}"
   } >"$ETC/firewall.nft"

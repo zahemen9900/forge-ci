@@ -167,3 +167,21 @@ def test_grace_is_shorter_than_the_api_lease() -> None:
 
     # One more heartbeat and its timeout can pass after the grace check.
     assert GRACE + worker.HEARTBEAT_SECONDS + 5 < 90
+
+
+@pytest.mark.parametrize("error", [None, TimeoutError, ConnectionRefusedError])
+def test_only_a_refusal_proves_the_network_rules(
+    monkeypatch: pytest.MonkeyPatch, error: type[OSError] | None
+) -> None:
+    """A slow host also times out, so a timeout must not count as protection."""
+    if error:
+
+        def fail(*_: object, **__: object) -> None:
+            raise error
+
+        monkeypatch.setattr(limits.socket, "create_connection", fail)
+    if error is ConnectionRefusedError:
+        limits.verify_firewall()
+    else:
+        with pytest.raises(ValueError, match="network rules"):
+            limits.verify_firewall()
