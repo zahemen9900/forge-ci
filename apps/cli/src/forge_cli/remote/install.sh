@@ -415,7 +415,7 @@ UNIT
 
 image() {
   RUN_UID=$(id -u "$RUN_USER")
-  say "Building the runner image"
+  say "Building the runner image (the first time takes several minutes)"
   # GitHub stops accepting runners that fall too far behind.
   as_runner docker build -q --pull -t forge-runner:local - <"$OPT/image/Dockerfile"
   as_runner docker image prune -f >/dev/null

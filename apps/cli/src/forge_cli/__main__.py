@@ -122,7 +122,10 @@ def connect(args: argparse.Namespace) -> None:
 
 It will not restart other services or open any port.
 """)
-    confirm("Reinstall Forge CI?" if found["installed"] == "yes" else "Install Forge CI?", args.yes)
+    again = found["installed"] == "yes"
+    if again:
+        print("Forge CI is already installed. A job that is running now will be stopped.\n")
+    confirm("Reinstall Forge CI?" if again else "Install Forge CI?", args.yes)
     package = bundle()
     unpack = f"umask 077 && mkdir -p {STAGE} && tar -xzf - -C {STAGE} && cd {STAGE} && pwd"
     folder = server.run("sh", "-c", unpack, data=package).strip()
