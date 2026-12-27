@@ -1,0 +1,299 @@
+"""forge: turn a VPS you already pay for into a CI runner."""
+
+import argparse
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import webbrowser
+from importlib.metadata import PackageNotFoundError, version
+from importlib.resources import files
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+
+from . import host
+from .github import Setup, exchange
+from .ssh import INSTALLED, Failure, Server
+
+REMOTE = files("forge_cli") / "remote"
+STAGE = ".cache/forge-ci-install"
+
+
+def confirm(question: str, yes: bool) -> None:
+    if yes:
+        return
+    if not sys.stdin.isatty() or input(question + " [y/N] ").strip().lower() not in ("y", "yes"):
+        raise Failure("Nothing was changed.")
+
+
+def browse(url: str) -> None:
+    print("Opening your browser. If nothing opens, visit:\n  " + url)
+    webbrowser.open(url)
+
+
+def sizes(args: argparse.Namespace) -> list[str]:
+    values = {"memory-mb": args.memory_mb, "cpus": args.cpus, "disk-gb": args.disk_gb}
+    values["reserve-mb"] = args.reserve_gb * 1024 if args.reserve_gb else None
+    return [f"--{key}={value}" for key, value in values.items() if value]
+
+
+def check(server: Server, options: list[str]) -> dict[str, str]:
+    script = (REMOTE / "install.sh").read_bytes()
+    output = server.run("bash", "-s", "--", "check", *options, data=script)
+    pairs = [line.split("=", 1) for line in output.splitlines() if "=" in line]
+    found = {key: value for key, value in pairs if key != "problem"}
+    problems = [value for key, value in pairs if key == "problem"]
+
+    def gib(key: str) -> str:
+        return f"{int(found[key]) / 1024:.1f} GiB"
+
+    print(f"""
+{server.target}
+  System      {found["os"]}, {found["cpus"]} cores, {gib("ram_mb")} RAM ({gib("available_mb")} free)
+  Disk        {gib("disk_free_mb")} free
+  Forge CI    {"installed" if found["installed"] == "yes" else "not installed"}
+
+CI would be limited to
+  Processor   {found["budget_cpus"]} cores, at low priority
+  Memory      {gib("budget_memory_mb")}, no swap
+  Disk        {found["budget_disk_gb"]} GiB, reserved in one file
+  Pauses when less than {gib("disk_reserve_mb")} of disk is free or memory runs low
+""")
+    if problems:
+        raise Failure("This server is not ready:\n" + "\n".join("  - " + p for p in problems))
+    return found
+
+
+def wheel() -> tuple[str, bytes]:
+    """Send the code that is running here, so both ends always match."""
+    source = Path(__file__).resolve().parents[4]
+    if (source / "pyproject.toml").is_file() and (source / "uv.lock").is_file():
+        folder = source / "dist"
+        subprocess.run(
+            ["uv", "build", "-q", "--wheel", "--out-dir", str(folder)], cwd=source, check=True
+        )
+        path = max(folder.glob("forge_ci-*.whl"), key=lambda p: p.stat().st_mtime)
+        return path.name, path.read_bytes()
+    try:
+        number = version("forge-ci")
+    except PackageNotFoundError:
+        raise Failure("Forge CI is not installed correctly.") from None
+    index = httpx.get(f"https://pypi.org/pypi/forge-ci/{number}/json", timeout=30)
+    if index.status_code != 200:
+        raise Failure(f"Could not download forge-ci {number} from PyPI.")
+    item = next(u for u in index.json()["urls"] if u["packagetype"] == "bdist_wheel")
+    if urlsplit(item["url"]).hostname != "files.pythonhosted.org":
+        raise Failure("PyPI returned an unexpected download address.")
+    return item["filename"], httpx.get(item["url"], timeout=60).raise_for_status().content
+
+
+def bundle() -> bytes:
+    name, content = wheel()
+    items = {name: content}
+    for file in ("install.sh", "Dockerfile", "requirements.txt"):
+        items[file] = (REMOTE / file).read_bytes()
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:gz") as tar:
+        for key, value in items.items():
+            info = tarfile.TarInfo(key)
+            info.size = len(value)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(value))
+    return stream.getvalue()
+
+
+def connect(args: argparse.Namespace) -> None:
+    server = Server(args.target, args.port, args.identity)
+    options = sizes(args)
+    found = check(server, options)
+    if args.command == "check":
+        print("This server is ready. Nothing was changed.")
+        return
+    print("""This will
+  - install rootless Docker, updating an existing package only if Docker requires it
+  - create two system accounts, one disk file and four services
+  - block CI jobs from reaching this server's own services and private networks
+
+It will not restart other services or open any port.
+""")
+    confirm("Reinstall Forge CI?" if found["installed"] == "yes" else "Install Forge CI?", args.yes)
+    package = bundle()
+    unpack = f"umask 077 && mkdir -p {STAGE} && tar -xzf - -C {STAGE} && cd {STAGE} && pwd"
+    folder = server.run("sh", "-c", unpack, data=package).strip()
+    server.sudo("bash", folder + "/install.sh", "install", *options, show=True)
+    server.save()
+    print("\nYour VPS is ready. Next, connect GitHub:\n  forge github")
+
+
+def refresh(server: Server) -> list[dict[str, object]]:
+    found: list[dict[str, object]] = json.loads(
+        server.sudo("bash", INSTALLED, "admin", "repositories")
+    )
+    return found
+
+
+def show(found: list[dict[str, object]]) -> bool:
+    enabled = [r for r in found if r["private"]]
+    for repo in found:
+        print(f"  {repo['name']}" + ("" if repo["private"] else "  skipped, public repository"))
+    if enabled:
+        print("""
+Run a job on your VPS by changing one line in its workflow:
+  runs-on: [self-hosted, forge]
+
+Then open the dashboard:
+  forge open""")
+    return bool(enabled)
+
+
+def github(args: argparse.Namespace) -> None:
+    server = Server.load()
+    public = host.origin(args.public_url) if args.public_url else None
+    if args.organization and not re.fullmatch("[A-Za-z0-9-]{1,64}", args.organization):
+        raise Failure("That is not a GitHub organization name.")
+    # App names are unique across GitHub, so the page lets the owner edit it.
+    setup = Setup(args.name, public, args.organization)
+    browse(setup.url)
+    code = setup.wait()
+    setup.server_close()
+    with httpx.Client(timeout=30, headers={"Accept": "application/vnd.github+json"}) as http:
+        app = exchange(http, code, args.admin)
+    link = server.sudo("bash", INSTALLED, "admin", "github", data=json.dumps(app).encode()).strip()
+    if public:
+        server.sudo("bash", INSTALLED, "admin", "public-url", public)
+    print("\nNow choose which repositories may use your VPS.")
+    browse(link)
+    if not sys.stdin.isatty():
+        print("Then run: forge repos")
+        return
+    input("Press Enter when you have installed the app on GitHub. ")
+    if not show(refresh(server)):
+        print("No private repositories were selected. Change the selection, then run: forge repos")
+
+
+def repos(args: argparse.Namespace) -> None:
+    if not show(refresh(Server.load())):
+        print("No private repositories are enabled for this app on GitHub.")
+
+
+def tunnel(args: argparse.Namespace) -> None:
+    server = Server.load()
+    link = server.sudo("bash", INSTALLED, "admin", "login-link").strip()
+    if not re.fullmatch(r"/api/v1/auth/local\?token=[A-Za-z0-9_-]+", link):
+        raise Failure("The VPS returned an unexpected sign-in link.")
+    base = f"http://127.0.0.1:{args.local_port}"
+    forward = f"127.0.0.1:{args.local_port}:127.0.0.1:8420"
+    process = subprocess.Popen(server.ssh("-N", "-o", "ExitOnForwardFailure=yes", "-L", forward))
+    try:
+        for _ in range(60):
+            if process.poll() is not None:
+                raise Failure(
+                    f"Could not open port {args.local_port}. Try: forge open --local-port 8500"
+                )
+            try:
+                if httpx.get(base + "/health/live", timeout=2).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.5)
+        else:
+            raise Failure("The dashboard did not answer. Run: forge status")
+        if args.no_browser:
+            print(base + link, flush=True)
+        else:
+            browse(base + link)
+        print("The dashboard stays available until you press Ctrl+C. CI keeps running without it.")
+        process.wait()
+    except KeyboardInterrupt:
+        print()
+    finally:
+        process.terminate()
+        process.wait()
+
+
+def status(args: argparse.Namespace) -> None:
+    Server.load().sudo("bash", INSTALLED, "admin", "status", show=True)
+
+
+def public_url(args: argparse.Namespace) -> None:
+    address = host.origin(args.url)
+    Server.load().sudo("bash", INSTALLED, "admin", "public-url", address)
+    print(f"GitHub sign-in is now available at {address}")
+
+
+def uninstall(args: argparse.Namespace) -> None:
+    server = Server.load()
+    print(f"This removes Forge CI, its caches and its runner disk from {server.target}.")
+    if args.purge:
+        print("It also deletes run history and GitHub credentials.")
+    confirm("Remove it?", args.yes)
+    # Copy first because the script removes its own folder.
+    script = (REMOTE / "install.sh").read_bytes()
+    extra = ["--purge"] if args.purge else []
+    server.sudo("bash", "-s", "--", "uninstall", *extra, data=script, show=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="forge", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, text in (
+        ("check", "Check a VPS without changing it"),
+        ("connect", "Set up a VPS as your CI runner"),
+    ):
+        p = commands.add_parser(name, help=text)
+        p.add_argument("target", help="user@host or an SSH host alias")
+        p.add_argument("--port", type=int, help="SSH port")
+        p.add_argument("--identity", help="SSH private key file")
+        p.add_argument("--memory-mb", type=int, help="memory budget for CI")
+        p.add_argument("--cpus", type=int, help="processor budget for CI")
+        p.add_argument("--disk-gb", type=int, help="disk reserved for CI")
+        p.add_argument("--reserve-gb", type=int, help="disk that must stay free")
+        p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+        p.set_defaults(run=connect)
+    p = commands.add_parser("github", help="Connect GitHub and choose repositories")
+    p.add_argument("--name", default="Forge CI " + host.suffix(), help="name of your GitHub app")
+    p.add_argument("--organization", help="create the app in an organization")
+    p.add_argument("--admin", help="GitHub login that manages Forge CI")
+    p.add_argument("--public-url", help="address of a hosted dashboard, if you have one")
+    p.set_defaults(run=github)
+    p = commands.add_parser("repos", help="Refresh the enabled repositories")
+    p.set_defaults(run=repos)
+    p = commands.add_parser("open", help="Open the dashboard on this computer")
+    p.add_argument("--local-port", type=int, default=8421)
+    p.add_argument("--no-browser", action="store_true")
+    p.set_defaults(run=tunnel)
+    p = commands.add_parser("status", help="Show services and recent messages")
+    p.set_defaults(run=status)
+    p = commands.add_parser("host", help="Prepare a dashboard for Cloudflare or Vercel")
+    p.add_argument("platform", choices=["cloudflare", "vercel"])
+    p.add_argument("--url", required=True, help="address people will open")
+    p.add_argument("--vps-url", required=True, help="HTTPS address that reaches the VPS")
+    p.add_argument("--output", type=Path, default=Path("forge-dashboard"))
+    p.set_defaults(run=host.generate)
+    p = commands.add_parser("public-url", help="Allow GitHub sign-in at a hosted address")
+    p.add_argument("url")
+    p.set_defaults(run=public_url)
+    p = commands.add_parser("uninstall", help="Remove Forge CI from the VPS")
+    p.add_argument("--purge", action="store_true", help="also delete history and credentials")
+    p.add_argument("--yes", action="store_true")
+    p.set_defaults(run=uninstall)
+    args = parser.parse_args()
+    if not shutil.which("ssh"):
+        sys.exit("forge needs the ssh command.")
+    try:
+        args.run(args)
+    except Failure as exc:
+        sys.exit(f"{exc}")
+    except httpx.HTTPError as exc:
+        sys.exit(f"Could not reach GitHub or PyPI: {type(exc).__name__}")
+    except KeyboardInterrupt:
+        sys.exit("\nStopped.")
+
+
+if __name__ == "__main__":
+    main()

@@ -84,6 +84,19 @@ def verify_daemon(endpoint: Path) -> None:
     aggregate(SLICE)
 
 
+def verify_firewall() -> None:
+    """The host rules must stop this account from reaching loopback services.
+
+    Another tool can flush every nftables rule, so check before each job.
+    """
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        try:
+            socket.create_connection(server.getsockname(), timeout=1).close()
+        except OSError:
+            return
+    raise ValueError("job network rules are missing")
+
+
 def storage(root: Path) -> int:
     require(STORE.is_mount() and root.resolve().is_relative_to(STORE))
     require(root.stat().st_dev == STORE.stat().st_dev != Path("/").stat().st_dev)

@@ -14,8 +14,10 @@ import {
   type Run,
   type Job,
   type Artifact,
+  type ActionsView,
 } from "../../api/ci";
 import type { Pull } from "../../api/github";
+import { ActionsJobs } from "./ActionsJobs";
 import { Logs } from "./Logs";
 
 const empty = (
@@ -32,6 +34,10 @@ function History(scope: Scope) {
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState(false);
   const history = useRuns(scope);
+  const actions = useRead<ActionsView>(
+    scope,
+    "projects/" + scope.project.id + "/actions",
+  );
   const runs = history.data?.filter((r) => r.project_id === scope.project.id);
   const requested = params.get("run") || null;
   const selected = requested
@@ -51,11 +57,17 @@ function History(scope: Scope) {
   const canWrite =
     scope.project.role === "administrator" ||
     scope.project.role === "maintainer";
-  if (history.isPending) return <p role="status">Loading runs…</p>;
+  if (history.isPending || actions.isPending)
+    return <p role="status">Loading runs…</p>;
   if (history.isError)
     return <p role="alert">Unable to load runs. Check repository access.</p>;
+  const enabled = actions.data?.enabled ? actions.data : undefined;
+  // Native pipelines are optional. Hide them until someone uses one.
+  if (enabled && !runs?.length && !requested)
+    return <ActionsJobs data={enabled} />;
   return (
     <>
+      {enabled && <ActionsJobs data={enabled} />}
       {canWrite && (
         <div className="new-run">
           <button

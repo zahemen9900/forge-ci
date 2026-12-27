@@ -16,7 +16,8 @@ HEADERS = {
 RESERVED = ("api", "internal", "webhooks", "health", "docs")
 
 
-def install(app: FastAPI, root: Path = STATIC) -> None:
+def install(app: FastAPI, root: Path | None = None) -> None:
+    root = root or STATIC
     index = root / "index.html"
     if not index.is_file():
         return

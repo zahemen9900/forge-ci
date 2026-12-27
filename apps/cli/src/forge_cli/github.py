@@ -1,0 +1,127 @@
+"""Create the owner's private GitHub App with GitHub's manifest flow."""
+
+import hmac
+import html
+import json
+import secrets
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+
+from .ssh import Failure
+
+API = "https://api.github.com"
+PERMISSIONS = {
+    "actions": "read",
+    "administration": "write",
+    "metadata": "read",
+    "pull_requests": "read",
+}
+
+
+def manifest(name: str, port: int, public: str | None) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "name": name,
+        "url": public or "https://github.com",
+        "redirect_url": f"http://127.0.0.1:{port}/created",
+        "public": False,
+        "default_permissions": PERMISSIONS,
+        "default_events": [],
+        # The VPS polls, so GitHub never needs to reach it.
+        "hook_attributes": {
+            "url": (public or "https://example.com") + "/webhooks/github",
+            "active": False,
+        },
+    }
+    if public:
+        data["callback_urls"] = [public + "/api/v1/auth/callback"]
+    return data
+
+
+def page(manifest_json: str, state: str, organization: str | None) -> bytes:
+    owner = f"organizations/{organization}/settings" if organization else "settings"
+    action = f"https://github.com/{owner}/apps/new?state={state}"
+    return f"""<!doctype html><meta charset="utf-8"><title>Forge CI</title>
+<body style="font:16px system-ui;max-width:34rem;margin:4rem auto;padding:0 1rem">
+<h1>Connect GitHub</h1>
+<p>GitHub will create a private app that only you own. It can start CI runners and read
+Actions jobs and pull requests in the repositories you choose next.</p>
+<p>GitHub requires the Administration permission to add a runner. The key stays on your VPS
+and is never given to a job.</p>
+<form method="post" action="{html.escape(action)}">
+<input type="hidden" name="manifest" value="{html.escape(manifest_json)}">
+<button style="font:inherit;padding:.6rem 1rem">Continue on GitHub</button></form>""".encode()
+
+
+class Setup(HTTPServer):
+    """Loopback only. Accepts a single code that carries our random state."""
+
+    def __init__(self, name: str, public: str | None, organization: str | None):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.state = secrets.token_urlsafe(32)
+        self.code = ""
+        body = json.dumps(manifest(name, self.server_port, public))
+        self.page = page(body, self.state, organization)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_port}/"
+
+    def wait(self) -> str:
+        self.timeout = 5
+        for _ in range(720):
+            self.handle_request()
+            if self.code:
+                return self.code
+        raise Failure("GitHub setup timed out. Run it again.")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: Setup
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Requests contain a one-use code."""
+
+    def do_GET(self) -> None:
+        parts = urlsplit(self.path)
+        status, body = 404, b"Not found"
+        if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+            status = 400
+        elif parts.path == "/":
+            status, body = 200, self.server.page
+        elif parts.path == "/created":
+            query = parse_qs(parts.query)
+            state = query.get("state", [""])[0]
+            if hmac.compare_digest(state.encode(), self.server.state.encode()) and "code" in query:
+                self.server.code = query["code"][0]
+                status = 200
+                body = b"<!doctype html><p>GitHub is connected. Return to your terminal."
+            else:
+                status, body = 403, b"This link does not match the current setup."
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def exchange(http: httpx.Client, code: str, admin: str | None) -> dict[str, Any]:
+    if not code.isalnum():
+        raise Failure("GitHub returned an unexpected code.")
+    response = http.post(f"{API}/app-manifests/{code}/conversions")
+    if response.status_code != 201:
+        raise Failure("GitHub did not accept the setup code. Run: forge github")
+    app: dict[str, Any] = response.json()
+    owner = app["owner"]
+    if owner.get("type") == "User" and not admin:
+        app["admin"] = {"id": owner["id"], "login": owner["login"]}
+    else:
+        user = http.get(f"{API}/users/{admin}") if admin else None
+        if user is None or user.status_code != 200 or user.json().get("type") != "User":
+            raise Failure("Name the person who will manage Forge CI: --admin their-login")
+        app["admin"] = {"id": user.json()["id"], "login": user.json()["login"]}
+    keep = ("id", "client_id", "client_secret", "webhook_secret", "pem", "html_url", "admin")
+    return {key: app[key] for key in keep}

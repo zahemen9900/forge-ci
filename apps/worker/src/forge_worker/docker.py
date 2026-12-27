@@ -191,6 +191,7 @@ class Docker:
         self.verified = False
         try:
             limits.verify_daemon(self.endpoint)
+            limits.verify_firewall()
             info = json.loads(self.call("info", "--format", "{{json .}}"))
             options = info["SecurityOptions"]
             require(

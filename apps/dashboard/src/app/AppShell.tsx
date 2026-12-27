@@ -29,7 +29,10 @@ export function AppShell() {
     onSuccess: async () => {
       await cache.cancelQueries({ queryKey: ["session"] });
       cache.removeQueries({ queryKey: ["private"] });
-      cache.setQueryData(["session"], { configured: true });
+      cache.setQueryData(["session"], {
+        configured: true,
+        github: session.data?.github,
+      });
     },
   });
   const user = session.data?.login;
@@ -80,10 +83,19 @@ export function AppShell() {
         {locked ? (
           <div className="empty">
             <h1>Forge CI</h1>
-            <p>Sign in to view your repositories.</p>
-            <a className="sign-in" href="/api/v1/auth/github">
-              Sign in with GitHub
-            </a>
+            {session.data?.github ? (
+              <>
+                <p>Sign in to view your repositories.</p>
+                <a className="sign-in" href="/api/v1/auth/github">
+                  Sign in with GitHub
+                </a>
+              </>
+            ) : (
+              <p>
+                Your sign-in link has expired. Run <code>forge open</code> on
+                your computer to get a new one.
+              </p>
+            )}
           </div>
         ) : (
           <Outlet />

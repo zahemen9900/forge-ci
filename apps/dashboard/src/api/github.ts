@@ -23,6 +23,7 @@ export type Pull = {
 type Session = {
   cache_id?: string;
   configured: boolean;
+  github?: boolean;
   login?: string;
   csrf?: string;
 };

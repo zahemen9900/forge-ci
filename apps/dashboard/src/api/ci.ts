@@ -49,6 +49,27 @@ export type Worker = {
   free_mb: number;
 };
 
+export type ActionsJob = {
+  id: number;
+  workflow: string;
+  name: string;
+  branch: string;
+  sha: string;
+  url: string;
+  status: string;
+  conclusion: string | null;
+  runnable: boolean;
+  created: number;
+  started: number | null;
+  completed: number | null;
+};
+export type ActionsView = {
+  enabled: boolean;
+  runs_on: string[];
+  failure: string | null;
+  jobs: ActionsJob[];
+};
+
 export const terminal = (status: string) =>
   [
     "succeeded",

@@ -28,3 +28,9 @@ def migrated_app(unmigrated_app):
 
     command.upgrade(migration_config(), "head")
     return unmigrated_app
+
+
+@pytest.fixture(autouse=True)
+def no_built_dashboard(monkeypatch, tmp_path):
+    """Results must not depend on whether `make dashboard` ran."""
+    monkeypatch.setattr("forge_ci.dashboard.STATIC", tmp_path / "no-dashboard")

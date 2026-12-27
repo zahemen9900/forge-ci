@@ -26,7 +26,7 @@ class Project(BaseModel, extra="forbid"):
 class GitHub(BaseModel, extra="forbid"):
     app_id: PositiveInt
     webhook_secret: SecretStr = Field(min_length=32)
-    projects: list[Project] = Field(min_length=1)
+    projects: list[Project]
     private_key: Path | None = None
     client_id: str | None = None
     owner: PositiveInt | None = None

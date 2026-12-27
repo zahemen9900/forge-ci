@@ -1,21 +1,34 @@
-# Security and trust boundaries
+# Security
 
-## Current local scope
+## What this protects, and what it does not
 
-The default configuration serves local health and an empty shell. GitHub integration requires explicit configuration. Signed events are limited to 2 MiB and verified before parsing. Repository access requires installation and repository bindings plus an allowlisted numeric GitHub user. Raw payloads are discarded after normalization. The database retains private PR metadata and must remain private. There is no executor. Keep the development servers on loopback.
+Forge CI is for private repositories whose contributors you trust. It keeps their jobs from harming your other services by accident, and makes deliberate misuse harder. Containers share the VPS kernel, so a kernel exploit could escape. Do not run hostile code.
 
-OAuth uses a 10-minute one-use browser-bound PKCE challenge. Secure HttpOnly SameSite cookies expire after eight hours. Browser writes require origin and CSRF checks. Verified GitHub user tokens are discarded. High-entropy session and credential values are stored only as digests. Project keys expire in 30 days. Privileges are checked on each request. The audit table records sign-in, sign-out, refresh and credential mutations. See the [access guide](github-app.md).
+Anyone who can push a workflow to an enabled repository can run commands in a job container.
 
-The API validates request IDs and replaces malformed, duplicate or oversized values. IDs aid correlation and confer no authority. Validation responses use fixed messages and transport locations. Unexpected failures before response start return a generic envelope. The provided launcher disables access logging to avoid query-string capture. Do not add secrets to URLs, headers used as identifiers, error messages or log fields. Tests check both responses and server output with synthetic sentinels. Bandit is a static check only.
+## Controls
 
-## Required controls before enabling CI
-
-| Asset and threat | Planned enforcement and verification |
+| Risk | Control |
 |---|---|
-| Private source and GitHub permissions. Forged, replayed or reordered events | Validate raw-body signatures with constant-time comparison, check installation and repository IDs, deduplicate delivery IDs and reject stale events. Keep App keys in the control plane. Use short-lived read tokens in a trusted fetcher, verify exact SHA and remove credentials and Git metadata before staging. |
-| Host and Work OS data. Malicious PRs, dependencies or compromised workers | Deny forks and untrusted sources by default. Bind approval to the source SHA and trusted pipeline version. Never accept privilege policy from a PR. Use separate service accounts, non-root containers, restricted mounts, capabilities and egress. Deny runtime sockets, host namespaces, private networks, metadata and production files. Use a dedicated builder for image operations and disposable VMs for untrusted work. |
-| Service availability. Resource exhaustion or orphaned work | Enforce aggregate systemd and cgroup limits across descendants, hard storage boundaries, timeouts and admission checks. Test cancellation, pressure pauses and worker recovery on disposable infrastructure. Remove only owned resources. |
-| Project data. Cross-project reads or unauthorized retries | Authenticate users with GitHub and explicit allowlists. Enforce project roles on every operation, secure HttpOnly SameSite cookies, CSRF checks, revocable scoped API credentials and audit records. Authenticate remote workers over encrypted links. Never provide arbitrary shell operations. |
-| Logs, artifacts and caches. Leakage, traversal or poisoning | Redact before persistence, bound output, render plain text and restrict downloads. Reject unsafe names, symlinks and extraction paths. Bind content digests to immutable attempts. Partition caches by project, trust, runtime digest, architecture and dependency inputs. Test access across projects. |
+| A stranger runs code on the VPS | Public repositories and forks are refused, both when enabling and before each job. |
+| A job reaches your other services | Host firewall rules reject traffic from the `forge-runner` account to loopback, private, link-local and the host's own addresses. DNS and the local API are the only exceptions. The worker tests this rule before each job and stops if it is missing. |
+| A job uses up the VPS | One systemd slice has hard CPU, memory, swap and process limits and low priority. The worker reads the limits back from the kernel. Jobs wait when memory or disk is low. |
+| A job fills the disk | Docker, workspaces and caches live on one preallocated filesystem. |
+| A job reads the GitHub key | A separate account holds it. A job gets a configuration that works once. |
+| One repository reads another's cache | Each has its own cache volume. |
+| Someone opens the dashboard | The API listens on loopback only. A one-use link sent over SSH signs you in and expires in two minutes. |
+| Someone opens a hosted dashboard | GitHub sign-in with PKCE, limited to listed accounts. Roles are checked on every request. Browser writes need an origin and CSRF check. |
 
-Rootless containers still share a kernel. Hostinger runtime availability, cgroup delegation, egress restrictions, disk quotas and image headroom need verification before any pilot. Leave existing production services and release controls intact. No GitHub, DNS, provisioning or deployment changes are authorized by this document.
+Jobs may use `sudo` inside their container, because workflows expect it. That user maps to an unprivileged account on the host.
+
+## Things to know
+
+- A cache volume is shared by all branches of a repository. A collaborator could poison it for later jobs.
+- Jobs can use the public internet, so a job can send out anything it can read, including the secrets its workflow receives.
+- GitHub requires the Administration permission to add a repository runner. Protect root access to the VPS accordingly.
+- The runner image is rebuilt weekly from GitHub's published `latest` tag, because GitHub rejects old runners. It is not pinned to a digest.
+- The API stores session and credential values only as digests. Validation errors and logs use fixed messages without request contents.
+
+## Remove access
+
+Run `forge uninstall --purge`, then delete the App in your GitHub settings. To stop CI at once, suspend the App's installation on GitHub.

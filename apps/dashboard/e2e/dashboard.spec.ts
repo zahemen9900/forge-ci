@@ -53,11 +53,12 @@ test("private projects, role changes, exact identity and logout", async ({
       json: authenticated
         ? {
             configured: true,
+            github: true,
             login: "alice",
             csrf: "test-only",
             cache_id: "fixture-account",
           }
-        : { configured: true },
+        : { configured: true, github: true },
     }),
   );
   await page.goto("/pulls");
@@ -164,7 +165,13 @@ test("switching accounts hides cached projects before the next response", async 
   await page.clock.install();
   await page.route("**/api/v1/session", (route) =>
     route.fulfill({
-      json: { configured: true, login: user, csrf: user, cache_id: user },
+      json: {
+        configured: true,
+        github: true,
+        login: user,
+        csrf: user,
+        cache_id: user,
+      },
     }),
   );
   await page.route("**/api/v1/projects", (route) =>

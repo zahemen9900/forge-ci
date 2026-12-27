@@ -1,5 +1,5 @@
 DASH = npm --prefix apps/dashboard
-.PHONY: setup lint typecheck test test-integration test-security test-e2e dev-api dev-dashboard migrate build verify
+.PHONY: setup lint typecheck test test-integration test-security test-e2e dev-api dev-dashboard migrate build verify dashboard
 
 setup:
 	uv sync --locked
@@ -20,25 +20,30 @@ lint:
 	$(DASH) run lint
 
 typecheck:
-	uv run --locked mypy apps/api/src apps/worker/src packages/contracts/src
+	uv run --locked mypy apps/api/src apps/cli/src apps/worker/src packages/contracts/src
 	$(DASH) run typecheck
 
 test:
-	uv run --locked pytest -q -m "not integration and not e2e"
+	bash scripts/test-python.sh -m "not integration and not e2e"
 	$(DASH) run test
 
 test-integration:
 	uv run --locked pytest -q -m integration
 
 test-security:
-	uv run --locked bandit -r apps/api/src apps/worker/src packages/contracts/src -lll -iii
+	uv run --locked bandit -r apps/api/src apps/cli/src apps/worker/src packages/contracts/src -lll -iii
 
 test-e2e:
 	$(DASH) run test:e2e
 	bash scripts/test-installed-api.sh
 
-build:
+# The wheel carries the built dashboard and the exact dependency versions.
+dashboard:
 	$(DASH) run build
+	rsync -a --delete apps/dashboard/dist/ apps/api/src/forge_ci/static/
+	uv export -q --locked --no-dev --no-emit-project --format requirements-txt -o apps/cli/src/forge_cli/remote/requirements.txt
+
+build: dashboard
 	uv build
 
 verify: lint typecheck test test-integration test-security build test-e2e

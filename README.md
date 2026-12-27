@@ -1,30 +1,64 @@
 # Forge CI
 
-Milestone 2 adds optional GitHub App sign-in, signed webhooks, project permissions, synchronized pull requests and simulated check previews. See the [GitHub App guide](docs/github-app.md). The default remains local and unconfigured. Automatic CI, check publication, workers and VPS installation are still planned.
+Run your GitHub Actions jobs on a VPS you already pay for.
 
-## Run locally
+Install one command on your computer and point it at your VPS. Then change `runs-on` in a workflow. Your other services on that VPS keep priority, and no port is opened.
 
-Use Linux, Make, uv with Python 3.12, Node 24.20.0 (see `apps/dashboard/.nvmrc`) and npm 11.19.0. Run from the repository root.
+> **Status: pre-release.** Forge CI is not on PyPI, has no license yet, and has not run a job from the real GitHub service. See [what has been tested](docs/superpowers/plans/2026-12-27-forge-ci-v1.md#execution-record).
 
-1. Run `make setup` to install locked dependencies and Chromium.
-2. Run `make migrate` to create the local database and apply the baseline.
-3. Start `make dev-api`. In a second terminal run `make dev-dashboard`.
-4. Open [Overview](http://127.0.0.1:5173). Expect **Operational** and **database: ok**.
+## What you need
 
-Stop each service with Ctrl+C. The development servers are for loopback use only.
+- A VPS with Ubuntu 22.04, Ubuntu 24.04 or Debian 12, on x86-64 with cgroup v2.
+- At least 2 cores, 2 GiB of RAM and about 20 GiB of free disk.
+- SSH access with `sudo`.
+- A **private** GitHub repository. Public ones are refused because a stranger's pull request could run code on your VPS.
+
+## Set it up
 
 ```sh
-curl -i http://127.0.0.1:8420/health/live
-curl -i http://127.0.0.1:8420/health/ready
+forge check me@my-vps      # read-only: shows what CI would be allowed to use
+forge connect me@my-vps    # shows the plan, asks, then installs
+forge github               # creates your own private GitHub App in the browser
+forge open                 # opens the dashboard on your computer
 ```
 
-Liveness returns 200 independently of SQLite. Readiness returns 503 until migration, then 200. The dashboard checks every 15 seconds in the foreground. **Degraded** means a valid unavailable response. **Unreachable** includes connection errors, timeouts and malformed replies. For `database_unavailable` check the configured path and filesystem access. For `migration_history_unavailable` verify the installed package contains migrations. Back up existing data before upgrading. Never reset a database to fix a revision mismatch.
+Then change one line in a workflow:
 
-See [API docs](http://127.0.0.1:8420/docs) or [OpenAPI](http://127.0.0.1:8420/api/v1/openapi.json).
+```yaml
+runs-on: [self-hosted, forge]
+```
 
-## Configuration
+| Command | What it does |
+|---|---|
+| `forge repos` | Refresh the list after you change the app's repositories on GitHub |
+| `forge status` | Show services and recent messages |
+| `forge host cloudflare` or `forge host vercel` | Prepare a [hosted dashboard](docs/hosting.md) with GitHub sign-in |
+| `forge uninstall` | Remove Forge CI. Add `--purge` to delete history and credentials too. |
 
-The API reads process variables first, then an optional `.env` in the working directory. Keep the same working directory for migrations and startup or use an absolute database path.
+`forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. The runner disk keeps its first size.
+
+## Limits of this version
+
+- No Docker inside jobs, so `services:`, `container:` and `docker build` steps do not work.
+- One job runs at a time. This saves money, not time.
+- Linux x86-64 jobs only. Keep Windows and macOS jobs on GitHub.
+- Jobs share the VPS kernel. Use it for people you trust, not for hostile code.
+
+## How it works
+
+The API, scheduler and worker run on the VPS and ask GitHub for queued jobs. Each job gets a new container that is deleted afterwards. Your computer is only needed to look at the dashboard. Read more about the [architecture](docs/architecture.md), [security](docs/security.md) and [worker](docs/worker-runtime.md).
+
+## Develop
+
+Use Linux, Make, rsync, uv with Python 3.12, Node 24.20.0 (see `apps/dashboard/.nvmrc`) and npm 11.19.0.
+
+1. Run `make setup` to install locked dependencies and Chromium.
+2. Run `make migrate` to create the local database.
+3. Start `make dev-api`. In a second terminal run `make dev-dashboard`.
+4. Open [Overview](http://127.0.0.1:5173). Expect **Operational** and **database: ok**.
+5. Run `make dashboard` once before using `forge connect` or `forge host` from a checkout.
+
+The API reads process variables first, then an optional `.env` in the working directory.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -33,20 +67,19 @@ The API reads process variables first, then an optional `.env` in the working di
 | FORGE_CI_PORT | 8420 | TCP port from 1 to 65535 |
 | FORGE_CI_DATABASE_PATH | var/forge-ci/forge-ci.db | Local SQLite file |
 | FORGE_CI_LOG_LEVEL | INFO | DEBUG, INFO, WARNING or ERROR |
-| FORGE_CI_PUBLIC_BASE_URL | unset | HTTPS origin for GitHub sign-in and check links |
-| FORGE_CI_GITHUB | unset | Private JSON configuration in the [GitHub guide](docs/github-app.md) |
-| FORGE_CI_PROXY_TARGET | http://127.0.0.1:8420 | Vite process environment only. For port 9100 run `FORGE_CI_PROXY_TARGET=http://127.0.0.1:9100 make dev-dashboard`. |
+| FORGE_CI_PUBLIC_BASE_URL | unset | HTTPS origin of a hosted dashboard |
+| FORGE_CI_GITHUB | unset | Private JSON written by `forge github`. See the [GitHub guide](docs/github-app.md). |
+| FORGE_CI_ACTIONS | unset | Private JSON written by the installer. Enables Actions jobs. |
+| FORGE_CI_PROXY_TARGET | http://127.0.0.1:8420 | Vite process only. Where the development dashboard finds the API. |
 
-## Verification
-
-Run `make verify` after setup. Stop Vite first or set `TEST_WEB_PORT` to an unused loopback port. The live browser test creates its own environment, API, database and proxy. One proxy connection failure is intentional during recovery. If Chromium lacks system libraries, review `npm --prefix apps/dashboard exec -- playwright install --with-deps chromium` with the machine owner before installing OS packages.
+`make verify` runs everything below. Stop Vite first or set `TEST_WEB_PORT` to an unused port.
 
 | Command | Coverage |
 |---|---|
 | `make lint`, `make typecheck` | Python and dashboard static checks |
-| `make test`, `make test-integration` | Python and dashboard unit tests, migrations and server checks |
-| `make test-security` | Bandit static scan. Behavioral redaction checks run in the test suites. |
-| `make build` | Dashboard bundle, Python source distribution and wheel |
-| `make test-e2e` | Mocked Chromium navigation and real installed-wheel recovery |
+| `make test`, `make test-integration` | Unit tests, migrations and server checks |
+| `make test-security` | Bandit static scan |
+| `make build` | Dashboard, Python source distribution and wheel |
+| `make test-e2e` | Browser tests, including recovery of an installed wheel |
 
-The API lives under `apps/api`, shared Python schemas under `packages/contracts`, the React client under `apps/dashboard` and the installed-package harness under `scripts`. The dashboard is a separate build. See [architecture](docs/architecture.md) and [security](docs/security.md).
+Readiness returns 503 until the database is migrated. Never reset a database to fix a revision mismatch. Back it up before upgrading.

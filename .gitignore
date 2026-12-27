@@ -15,3 +15,5 @@ playwright-report/
 test-results/
 .superpowers/
 docs/superpowers/specs/2026-12-27-forge-ci-design.md
+apps/api/src/forge_ci/static/
+apps/cli/src/forge_cli/remote/requirements.txt

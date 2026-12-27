@@ -1,0 +1,217 @@
+import argparse
+import json
+import re
+import subprocess
+import threading
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+from forge_ci import admin
+from forge_ci.github.settings import GitHub
+from forge_cli import __main__ as cli
+from forge_cli import host
+from forge_cli.github import PERMISSIONS, Setup, exchange
+from forge_cli.ssh import Failure, Server
+
+
+@pytest.fixture(autouse=True)
+def private_config(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+
+@pytest.mark.parametrize("target", ["-oProxyCommand=id", "a@-host", "host name", "host;id", ""])
+def test_target_cannot_become_an_ssh_option(target):
+    with pytest.raises(Failure):
+        Server(target)
+
+
+def test_remote_commands_are_quoted_and_password_stays_off_the_command_line(monkeypatch):
+    calls = []
+
+    def run(command, input=b"", **_):
+        calls.append((command, input))
+        return subprocess.CompletedProcess(command, 1 if "sudo -n" in command[-1] else 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr("getpass.getpass", lambda _: "hunter2")
+    server = Server("me@vps", 2222)
+    server.sudo("bash", "/x y/$(id)", data=b"payload")
+    command, data = calls[-1]
+    assert command[-1] == "sudo -k -S -p '' bash '/x y/$(id)'"
+    assert command[command.index("--") + 1] == "me@vps"
+    assert data == b"hunter2\npayload"
+    assert not any("hunter2" in part for c, _ in calls for part in c)
+    server.save()
+    assert "hunter2" not in repr(server)
+    assert Server.load().port == 2222
+    assert "password" not in json.loads(
+        cli.Server.__init__.__globals__["config_path"]().read_text()
+    )
+
+
+def test_installer_check_is_read_only_and_understood(monkeypatch, capsys):
+    """Run the real script here. The check action must not write anything."""
+
+    def run(self, *command, data=b"", show=False):
+        done = subprocess.run(command, input=data, capture_output=True, check=True)
+        return done.stdout.decode()
+
+    monkeypatch.setattr(Server, "run", run)
+    # Problems depend on this computer. The report must be printed either way.
+    try:
+        cli.check(Server("me@vps"), ["--memory-mb=1024"])
+    except Failure as exc:
+        assert "not ready" in str(exc)
+    assert "Memory      1.0 GiB, no swap" in capsys.readouterr().out
+
+
+def test_installer_rejects_injected_sizes():
+    script = str(cli.REMOTE / "install.sh")
+    for option in ("--memory-mb=1;id", "--cpus=a[$(id)]", "--other=1"):
+        done = subprocess.run(["bash", script, "check", option], capture_output=True, check=False)
+        assert done.returncode == 1 and b"error:" in done.stderr
+
+
+def app(owner):
+    return dict(
+        id=5,
+        client_id="Iv1.a",
+        client_secret="c" * 40,
+        webhook_secret="w" * 40,
+        pem="PRIVATE",
+        html_url="https://github.com/apps/forge-x",
+        owner=owner,
+    )
+
+
+def test_manifest_flow_requires_state_and_keeps_only_needed_secrets():
+    setup = Setup("Forge CI x", None, "acme")
+    result = []
+    thread = threading.Thread(target=lambda: result.append(setup.wait()), daemon=True)
+    thread.start()
+    with httpx.Client(trust_env=False, timeout=5) as http:
+        page = http.get(setup.url).text
+        assert "https://github.com/organizations/acme/settings/apps/new?state=" in page
+        assert http.get(setup.url, headers={"Host": "evil.test"}).status_code == 400
+        assert http.get(setup.url + "created?code=bad&state=wrong").status_code == 403
+        assert not result
+        assert http.get(f"{setup.url}created?code=good&state={setup.state}").status_code == 200
+    thread.join(5)
+    setup.server_close()
+    assert result == ["good"]
+
+    def github(request):
+        if request.url.path == "/app-manifests/good/conversions":
+            return httpx.Response(201, json=app({"id": 9, "login": "acme", "type": "Organization"}))
+        assert request.url.path == "/users/sam"
+        return httpx.Response(200, json={"id": 7, "login": "sam", "type": "User"})
+
+    with httpx.Client(transport=httpx.MockTransport(github)) as http:
+        with pytest.raises(Failure, match="--admin"):
+            exchange(http, "good", None)
+        with pytest.raises(Failure):
+            exchange(http, "../users/x", None)
+        value = exchange(http, "good", "sam")
+    assert value["admin"] == {"id": 7, "login": "sam"} and "owner" not in value
+
+
+def test_permissions_match_what_the_api_requests():
+    from forge_ci.actions.provider import PERMISSIONS as needed
+
+    levels = ["read", "write"]
+    for name, level in needed.items():
+        assert levels.index(PERMISSIONS[name]) >= levels.index(level)
+
+
+def test_admin_enables_only_private_repositories(monkeypatch, tmp_path):
+    raw = app(None) | {"admin": {"id": 7, "login": "sam"}}
+    assert admin.configure(raw, tmp_path) == "https://github.com/apps/forge-x/installations/new"
+    monkeypatch.setattr(admin, "app_jwt", lambda _: "signed")
+    repos = [
+        dict(id=1, full_name="sam/private", private=True),
+        dict(id=2, full_name="sam/public", private=False),
+    ]
+
+    def github(request):
+        path = request.url.path
+        if path == "/app/installations":
+            return httpx.Response(200, json=[{"id": 3}, {"id": 4, "suspended_at": "2026-01-01"}])
+        if path == "/app/installations/3/access_tokens":
+            return httpx.Response(201, json={"token": "short"})
+        assert path == "/installation/repositories"
+        return httpx.Response(200, json={"repositories": repos})
+
+    with httpx.Client(transport=httpx.MockTransport(github)) as http:
+        found = admin.repositories(http, tmp_path)
+        assert [r["private"] for r in found] == [True, False]
+        cfg = GitHub.model_validate(admin.load(tmp_path))
+        assert [p.name for p in cfg.projects] == ["sam/private"]
+        assert cfg.projects[0].members == {7: "administrator"}
+        repos.pop(0)
+        admin.repositories(http, tmp_path)
+    assert admin.load(tmp_path)["projects"] == []
+    assert (tmp_path / "github-app.pem").stat().st_mode & 0o077 == 0
+    assert (tmp_path / "github.env").stat().st_mode & 0o077 == 0
+
+
+@pytest.fixture
+def static(monkeypatch, tmp_path):
+    folder = tmp_path / "package" / "static"
+    folder.mkdir(parents=True)
+    (folder / "index.html").write_text("<p>dashboard")
+    monkeypatch.setattr(host, "files", lambda _: tmp_path / "package")
+
+
+def options(tmp_path, platform, **changes):
+    values = dict(
+        platform=platform,
+        url="https://ci.example.com",
+        vps_url="https://vps.example.com",
+        output=tmp_path / "out",
+    )
+    return argparse.Namespace(**(values | changes))
+
+
+def test_hosted_dashboards_keep_api_calls_on_one_origin(static, tmp_path, capsys):
+    host.generate(options(tmp_path, "cloudflare", output=tmp_path / "cf"))
+    config = json.loads((tmp_path / "cf/wrangler.json").read_text())
+    assert config["vars"] == {"VPS_URL": "https://vps.example.com"}
+    assert config["assets"]["run_worker_first"] == ["/api/*", "/health/*"]
+    assert (tmp_path / "cf/public/index.html").is_file()
+    host.generate(options(tmp_path, "vercel", output=tmp_path / "v"))
+    vercel = json.loads((tmp_path / "v/vercel.json").read_text())
+    rewrites = vercel["rewrites"]
+    # A shared cache would hand one person's private data to another.
+    off = {"key": "x-vercel-enable-rewrite-caching", "value": "0"}
+    assert vercel["headers"][0] == {"source": "/api/:path*", "headers": [off]}
+    assert "frame-ancestors 'none'" in (tmp_path / "cf/public/_headers").read_text()
+    assert rewrites[0]["destination"].startswith("https://vps.example.com/api/")
+    assert rewrites[-1]["destination"] == "/index.html"
+    assert "https://ci.example.com/api/v1/auth/callback" in capsys.readouterr().out
+    with pytest.raises(Failure, match="not empty"):
+        host.generate(options(tmp_path, "vercel", output=tmp_path / "v"))
+
+
+@pytest.mark.parametrize(
+    "url", ["http://ci.example.com", "https://ci.example.com/x", "https://a:b@ci.example.com"]
+)
+def test_hosted_addresses_must_be_plain_https(static, tmp_path, url):
+    with pytest.raises(Failure):
+        host.generate(options(tmp_path, "vercel", url=url))
+    assert not (tmp_path / "out").exists()
+
+
+def test_login_link_shape_matches_the_api():
+    source = re.search(r'fullmatch\(r"(.+?)", link\)', (cli.Path(cli.__file__)).read_text())
+    assert source
+    link = "/api/v1/auth/local?token=abc_-1"
+    assert re.fullmatch(source[1], link)
+    assert parse_qs(urlsplit(link).query)["token"] == ["abc_-1"]
+
+
+def test_firewall_never_matches_other_accounts():
+    """A closed socket has no owner, so `skuid !=` would drop other services' packets."""
+    script = (cli.REMOTE / "install.sh").read_text()
+    assert "meta skuid $RUN_UID jump jobs" in script
+    assert "skuid !=" not in script

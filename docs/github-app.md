@@ -1,18 +1,19 @@
-# GitHub integration pilot guide
+# GitHub App guide
 
-Milestone 2 is verified locally using signed synthetic deliveries, a generated temporary RSA key, mocked provider responses and Chromium fixtures. No live registration, webhook, GitHub Checks write, runner execution or deployment has been verified. Keep the integration disabled until the operator approves those steps.
+`forge github` creates a private GitHub App that you own, stores its key on your VPS and enables the private repositories you select. This page explains the settings behind it.
 
-## Local verification
+| Permission | Why |
+|---|---|
+| Actions: read | List jobs and their results |
+| Administration: write | GitHub requires this to add a repository runner |
+| Pull requests: read | Show open pull requests |
+| Metadata: read | Required by GitHub |
 
-1. Run `make setup` and `make migrate`. Existing baseline databases upgrade to `0002_github`. Back up persistent databases before changes. Downgrading to the baseline drops all integration tables.
-2. Leave `FORGE_CI_GITHUB` unset to keep the foundation dashboard. The webhook returns 503 and no provider consumer starts.
-3. Run `uv run pytest apps/api/tests/test_github.py -q` for signed requests, permissions and the durable consumer. Run `make verify` for the full suite. Set `TEST_WEB_PORT` to an unused port if a dashboard is open.
+Each token Forge CI requests covers one repository. The dashboard's pull request reads ask for pull request access only. Webhooks are off because the VPS polls. All GitHub behavior is tested against a simulated GitHub, not the real service.
 
-## After explicit approval
+## Manual configuration
 
-Use one GitHub App on selected repositories only. Plan metadata, contents and pull requests read permissions. The current snapshot client requests only pull request read access for a single repository. Checks write access is for a later approved publishing pilot. Do not grant administration, Actions or deployment rights. Subscribe to push, pull_request, installation and installation_repositories events. Check rerun handling is limited to rerequests for the configured App. Other check notifications are ignored.
-
-Use a single trusted HTTPS origin serving the built dashboard with SPA fallback and proxying `/api/`, `/health/` and `/webhooks/` to the control plane. Preserve request bytes, disable query logging, and rate-limit sign-in and webhook requests. Do not expose the Vite development server. Configure the App callback as `/api/v1/auth/callback` and webhook as `/webhooks/github` on that origin. Request JSON deliveries. Never put the callback behind a proxy that logs OAuth codes.
+You only need this section to run the API without the installer, or to receive webhooks. For webhooks, forward `/webhooks/github` unchanged to the API over HTTPS and subscribe to push, pull_request, installation and installation_repositories events.
 
 Set `FORGE_CI_PUBLIC_BASE_URL` to the HTTPS origin without a path. Inject `FORGE_CI_GITHUB` as one JSON object from a private service environment or secret store. The following illustrates its shape with placeholders. Never store populated settings in source control or browser variables.
 
@@ -39,7 +40,7 @@ Use numeric GitHub repository, installation and user IDs from the authorized acc
 
 ## Access and recovery
 
-Sign in through `GET /api/v1/auth/github`. The callback exchanges a one-time challenge for identity, discards the provider token and redirects to Pull requests. A maintainer or administrator can request an initial refresh. An installation or PR event also starts synchronization. Refresh queues an authoritative snapshot, so the list may take a few seconds to update.
+`forge open` signs you in with a one-use local link. A hosted dashboard signs in through `GET /api/v1/auth/github`. The callback exchanges a one-time challenge for identity, discards the provider token and redirects to Pull requests. A maintainer or administrator can request an initial refresh. An installation or PR event also starts synchronization. Refresh queues an authoritative snapshot, so the list may take a few seconds to update.
 
 All routes below use `/api/v1`. Use the secure session cookie for browser access. Supply the configured Origin and the session CSRF value in `X-CSRF-Token` on browser mutations. Sign out with `POST /auth/logout`. Never paste tokens into URLs or logs.
 
@@ -57,4 +58,4 @@ The issue and rotation responses contain a one-time bearer value. Keep it in a s
 
 Inspect project sync status after a failed request. Pending work retries transient failures up to five attempts with backoff and installation-wide cooldowns for provider rate limits. An expired processing lease is eligible after 180 seconds. Explicit access denial hides cached PRs. Check installation permissions, repository ID, current full name and key access, then request a new refresh. A repeated delivery ID cannot enqueue the same event again. The snapshot limit is 50 pages of 100 PRs. Incomplete fetches never replace the previous snapshot.
 
-The initial implementation stores event identities and audit metadata locally. Plan retention and backup before any sustained live intake. Restrict database file and parent directory permissions. Verify real OAuth, App permissions, signed deliveries, revocation and provider limits in an approved private sandbox before exposing this service.
+The database keeps event identities and audit records. Back it up and keep its folder private.
