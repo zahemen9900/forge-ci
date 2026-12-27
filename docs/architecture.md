@@ -10,6 +10,12 @@ The API factory creates a lazy SQLAlchemy engine and session factory. Each probe
 
 The migration CLI provisions directories and files, negotiates WAL and runs packaged Alembic revisions. Each connection enables foreign keys and a five-second busy timeout. The installed-wheel test checks migration and recovery from outside the checkout.
 
+## Milestone 2 integration
+
+The GitHub inbox commits a receipt and one normalized delivery per matched project before acknowledging an accepted event. The signed delivery records the head, base, ref and a digest of the configured lane list where applicable. This digest identifies preview configuration only. A lifespan consumer claims work using SQLite RETURNING, reads current open PRs using repository-scoped installation tokens and commits the resulting snapshot under a generation fence. Removal and suspension invalidate earlier claims. Late PR notifications reconcile against provider state. Previously observed PRs missing from the open snapshot become closed.
+
+The PR list reports the head SHA, never a synthetic merge. Executed SHA stays null. Eligible events create local queued-check payloads. The simulated Checks transport exercises creation, progress and completion in tests only. No check is published. Pipeline scheduling, source staging, push and PR execution deduplication and the reporting outbox remain future work. See the [integration guide](github-app.md).
+
 ## Planned execution path
 
 1. A GitHub App validates signed deliveries. Persist the event before acknowledgement and associate the repository, installation, PR, head, base, executed SHA and reviewed pipeline digest. Initial checks cover the exact head commit. Show merge-result checks separately if added.

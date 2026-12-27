@@ -1,6 +1,6 @@
 # Forge CI
 
-Milestone 1 provides a local API and dashboard for checking the health of a CI control plane. Only the health card reads live data. Automatic CI, GitHub integration, authentication, workers and VPS installation are still planned.
+Milestone 2 adds optional GitHub App sign-in, signed webhooks, project permissions, synchronized pull requests and simulated check previews. See the [GitHub App guide](docs/github-app.md). The default remains local and unconfigured. Automatic CI, check publication, workers and VPS installation are still planned.
 
 ## Run locally
 
@@ -33,7 +33,8 @@ The API reads process variables first, then an optional `.env` in the working di
 | FORGE_CI_PORT | 8420 | TCP port from 1 to 65535 |
 | FORGE_CI_DATABASE_PATH | var/forge-ci/forge-ci.db | Local SQLite file |
 | FORGE_CI_LOG_LEVEL | INFO | DEBUG, INFO, WARNING or ERROR |
-| FORGE_CI_PUBLIC_BASE_URL | unset | Reserved for future links |
+| FORGE_CI_PUBLIC_BASE_URL | unset | HTTPS origin for GitHub sign-in and check links |
+| FORGE_CI_GITHUB | unset | Private JSON configuration in the [GitHub guide](docs/github-app.md) |
 | FORGE_CI_PROXY_TARGET | http://127.0.0.1:8420 | Vite process environment only. For port 9100 run `FORGE_CI_PROXY_TARGET=http://127.0.0.1:9100 make dev-dashboard`. |
 
 ## Verification

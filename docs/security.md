@@ -2,7 +2,9 @@
 
 ## Current local scope
 
-The only live data in this milestone is service and database health. Keep both servers on loopback. There is no authentication, repository access or executor. Production mode hides interactive docs but offers no access control. Never expose these servers to the Internet. Use a trusted local directory for database files, migration packages and settings.
+The default configuration serves local health and an empty shell. GitHub integration requires explicit configuration. Signed events are limited to 2 MiB and verified before parsing. Repository access requires installation and repository bindings plus an allowlisted numeric GitHub user. Raw payloads are discarded after normalization. The database retains private PR metadata and must remain private. There is no executor. Keep the development servers on loopback.
+
+OAuth uses a 10-minute one-use browser-bound PKCE challenge. Secure HttpOnly SameSite cookies expire after eight hours. Browser writes require origin and CSRF checks. Verified GitHub user tokens are discarded. High-entropy session and credential values are stored only as digests. Project keys expire in 30 days. Privileges are checked on each request. The audit table records sign-in, sign-out, refresh and credential mutations. See the [access guide](github-app.md).
 
 The API validates request IDs and replaces malformed, duplicate or oversized values. IDs aid correlation and confer no authority. Validation responses use fixed messages and transport locations. Unexpected failures before response start return a generic envelope. The provided launcher disables access logging to avoid query-string capture. Do not add secrets to URLs, headers used as identifiers, error messages or log fields. Tests check both responses and server output with synthetic sentinels. Bandit is a static check only.
 

@@ -315,3 +315,74 @@ def test_state_replay_and_expiration(client):
     with client.app.state.engine.begin() as db:
         db.execute(text("update sessions set expires=0"))
     assert client.get(PROJECT).status_code == 401
+
+
+@pytest.mark.integration
+def test_background_signed_delivery_to_private_list(client, monkeypatch, tmp_path):
+    import time
+
+    import httpx
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = tmp_path / "test.pem"
+    pem.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    cfg = client.app.state.settings
+    cfg.github.private_key = pem
+    seen = []
+
+    def provider(http, req, **kwargs):
+        if req.url.host != "api.github.com" or req.url.path == "/user":
+            return real_send(http, req, **kwargs)
+        seen.append(req.url.path)
+        if req.method == "POST":
+            claims = jwt.decode(
+                req.headers["authorization"].split()[1], key.public_key(), algorithms=["RS256"]
+            )
+            assert claims["iss"] == "33"
+            return httpx.Response(201, json={"token": "fixture"}, request=req)
+        if req.url.path == "/repos/acme/one":
+            return httpx.Response(200, json=REPO, request=req)
+        assert req.url.path == "/repos/acme/one/pulls"
+        return httpx.Response(200, json=[PR], request=req)
+
+    real_send = httpx.Client.send
+    monkeypatch.setattr(httpx.Client, "send", provider)
+    assert send(client).status_code == 202
+    with TestClient(create_app(cfg), base_url="https://ci.example.test") as restarted:
+        login(restarted)
+        for _ in range(100):
+            if rows(client)[0]["status"] == "done":
+                break
+            time.sleep(0.05)
+        assert restarted.get(PROJECT + "/pulls").json()[0]["simulated_lanes"] == [
+            "Integration preview"
+        ]
+        assert len(seen) == 3
+
+
+@pytest.mark.integration
+def test_baseline_upgrade_preserves_data(tmp_path, monkeypatch):
+    import sqlite3
+
+    from alembic import command
+    from forge_ci.migrations import migration_config
+
+    file = tmp_path / "initial.db"
+    monkeypatch.setenv("FORGE_CI_DATABASE_PATH", str(file))
+    cfg = migration_config()
+    command.upgrade(cfg, "0001_baseline")
+    with sqlite3.connect(file) as db:
+        db.execute("CREATE TABLE existing_data(value TEXT)")
+        db.execute("INSERT INTO existing_data VALUES ('preserved')")
+    command.upgrade(cfg, "head")
+    assert db.execute("SELECT value FROM existing_data").fetchone() == ("preserved",)
+    db.close()
