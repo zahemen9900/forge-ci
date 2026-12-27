@@ -6,6 +6,8 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
+from .github.settings import GitHub
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -17,6 +19,7 @@ class Settings(BaseSettings):
     database_path: Path = Path("var/forge-ci/forge-ci.db")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     public_base_url: str | None = None
+    github: GitHub | None = Field(default=None, exclude=True)
 
     @cached_property
     def resolved_database_path(self) -> Path:

@@ -11,6 +11,7 @@ from .api.health import router
 from .api.middleware import RequestIdMiddleware
 from .config import Settings
 from .database.engine import create_db_engine, create_session_factory
+from .github import inbox
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -39,4 +40,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for exc in (RequestValidationError, HTTPException, Exception):
         app.add_exception_handler(exc, error_response)
     app.include_router(router)
+    app.include_router(inbox.router)
     return app
