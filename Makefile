@@ -20,7 +20,7 @@ lint:
 	$(DASH) run lint
 
 typecheck:
-	uv run --locked mypy apps/api/src packages/contracts/src
+	uv run --locked mypy apps/api/src apps/worker/src packages/contracts/src
 	$(DASH) run typecheck
 
 test:
@@ -31,7 +31,7 @@ test-integration:
 	uv run --locked pytest -q -m integration
 
 test-security:
-	uv run --locked bandit -r apps/api/src packages/contracts/src -lll -iii
+	uv run --locked bandit -r apps/api/src apps/worker/src packages/contracts/src -lll -iii
 
 test-e2e:
 	$(DASH) run test:e2e

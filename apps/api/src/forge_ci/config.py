@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 from .github.settings import GitHub
+from .scheduler.config import Scheduler
 
 
 class Settings(BaseSettings):
@@ -20,6 +21,7 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     public_base_url: str | None = None
     github: GitHub | None = Field(default=None, exclude=True)
+    scheduler: Scheduler | None = Field(default=None, exclude=True)
 
     @cached_property
     def resolved_database_path(self) -> Path:
