@@ -39,3 +39,23 @@ def test_invalid_settings(monkeypatch, key, value):
     monkeypatch.setenv("FORGE_CI_" + key, value)
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+def test_database_url_targets_exact_file(tmp_path):
+    import sqlite3
+
+    from sqlalchemy import create_engine
+
+    target = tmp_path / "file %?#.db"
+    engine = create_engine(Settings(database_path=target).database_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TABLE probe(value INT)")
+        assert target.exists()
+        connection = sqlite3.connect(target)
+        try:
+            assert connection.execute("SELECT * FROM probe").fetchall() == []
+        finally:
+            connection.close()
+    finally:
+        engine.dispose()

@@ -85,3 +85,12 @@ def test_dashboard_fixture_contract(unmigrated_app):
             "degraded": degraded,
             "schemas": {key: schema[key] for key in ["HealthCheck", "ReadyHealthResponse"]},
         }
+
+
+def test_unresolvable_home_keeps_liveness():
+    app = create_app(Settings(database_path="~forge-ci-missing-user/store.db"))
+    with TestClient(app) as client:
+        assert client.get("/health/live").status_code == 200
+        r = client.get("/health/ready")
+        assert r.status_code == 503
+        assert r.json()["checks"][0]["detail"] == "database_unavailable"

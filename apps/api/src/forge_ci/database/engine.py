@@ -8,13 +8,12 @@ from forge_ci.config import Settings
 
 
 def create_db_engine(settings: Settings, *, provision: bool = False) -> Engine:
-    path = settings.database_path.expanduser().absolute()
-    if provision:
-        path.parent.mkdir(parents=True, exist_ok=True)
-
     def connect() -> sqlite3.Connection:
         # Escape URI delimiters in literal filenames. Only migrations can create files.
-        if not provision:
+        path = settings.resolved_database_path
+        if provision:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        else:
             path.stat()
         uri = path.as_uri() + ("?mode=rwc" if provision else "?mode=rw")
         db = sqlite3.connect(uri, uri=True, check_same_thread=False)

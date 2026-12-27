@@ -1,8 +1,10 @@
+from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
 
 
 class Settings(BaseSettings):
@@ -16,6 +18,15 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     public_base_url: str | None = None
 
+    @cached_property
+    def resolved_database_path(self) -> Path:
+        try:
+            return self.database_path.expanduser().resolve()
+        except (RuntimeError, ValueError) as exc:
+            raise OSError("Cannot resolve database path") from exc
+
     @property
     def database_url(self) -> str:
-        return f"sqlite+pysqlite:///{self.database_path.expanduser().resolve()}"
+        return URL.create(
+            "sqlite+pysqlite", database=str(self.resolved_database_path)
+        ).render_as_string()
