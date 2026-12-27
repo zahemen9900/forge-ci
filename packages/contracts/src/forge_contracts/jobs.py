@@ -193,6 +193,12 @@ class Upload(Contract):
     path: Relative
     data: str = Field(max_length=5592408)
 
+    @model_validator(mode="after")
+    def safe(self) -> Self:
+        if not relative(self.path):
+            raise ValueError("unsafe path")
+        return self
+
 
 class AttemptView(Contract):
     id: str

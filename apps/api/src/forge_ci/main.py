@@ -14,7 +14,7 @@ from .config import Settings
 from .database.engine import create_db_engine, create_session_factory
 from .github import auth, inbox, projects
 from .github.sync import consume
-from .scheduler import api, worker
+from .scheduler import api, evidence, worker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -57,4 +57,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(projects.router)
     app.include_router(api.router)
     app.include_router(worker.router)
+    app.include_router(evidence.router)
     return app

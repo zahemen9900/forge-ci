@@ -190,3 +190,118 @@ def test_pressure_pause_cancel(forge):
     assert forge.post("/api/v1/runs/" + run["id"] + "/cancel", headers=h).is_success
     assert post(forge, base + "/heartbeat").status_code == 409
     assert post(forge, base + "/finish", result()).status_code == 409
+
+
+@pytest.mark.integration
+def test_real_fixture(client, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "worker/tests"))
+    from forge_worker import Worker
+    from synthetic import Synthetic
+
+    jobs = [dict(JOB, artifacts=["result.txt"], junit=["junit.xml"], outputs={"count": "integer"})]
+    with TestClient(setup_api(client, tmp_path, jobs), base_url="https://ci.example.test") as api:
+        run = trigger(api, login(api)).json()
+        api.headers["Authorization"] = "Bearer " + TOKEN
+        assert Worker(api, Synthetic(), ("linux",)).once()
+        del api.headers["Authorization"]
+        route = "/api/v1/runs/" + run["id"]
+        final = api.get(route).json()
+        assert final["status"] == "succeeded", final
+        artifacts = api.get(route + "/artifacts").json()
+        assert len(artifacts) == 2
+        report = next(x for x in artifacts if x["junit"])
+        assert report["junit"] == {"tests": 1, "failures": 0}
+        file = next(x for x in artifacts if not x["junit"])
+        assert (
+            api.get("/api/v1/artifacts/" + file["id"] + "/download").content == b"forge fixture\n"
+        )
+        job = final["jobs"][0]
+        logs = "/api/v1/jobs/" + job["id"] + "/logs"
+        params = {"attempt_id": job["attempts"][0]["id"]}
+        assert api.get(logs, params=params).json()[0]["text"] == "forge fixture\n"
+        stream = api.get(logs + "/stream", params=params, headers={"Last-Event-ID": "1"}).text
+        assert "event: end" in stream and "forge fixture" not in stream
+
+
+def test_logs(forge):
+    trigger(forge, login(forge))
+    job, base = attempt(forge)
+    log = dict(step="check", seq=1, text="TOKEN=superprivate bearer abc123\n")
+    for _ in range(2):
+        assert post(forge, base + "/logs", log).is_success
+    for changes in [dict(seq=3), dict(text="changed\n")]:
+        assert post(forge, base + "/logs", dict(log, **changes)).status_code == 409
+    route = "/api/v1/jobs/" + job["job_id"] + "/logs?attempt_id=" + job["attempt_id"]
+    data = forge.get(route).json()
+    assert len(data) == 1 and "superprivate" not in str(data) and "abc123" not in str(data)
+    assert post(forge, base + "/artifacts", dict(path="../passwd", data="")).status_code == 422
+    assert post(forge, base + "/artifacts", dict(path="private", data="")).status_code == 409
+
+
+def test_evidence_is_private_and_bounded(forge, monkeypatch):
+    from forge_ci.scheduler import evidence
+
+    headers = login(forge)
+    trigger(forge, headers)
+    job, base = attempt(forge)
+    entry = dict(step="check", seq=1, text="hello\n")
+    assert post(forge, base + "/logs", dict(entry, step="other")).status_code == 409
+    assert post(forge, base + "/logs", entry).is_success
+    monkeypatch.setattr(evidence, "ATTEMPT_LOG", 6)
+    assert post(forge, base + "/logs", dict(entry, seq=2)).is_success
+    assert post(forge, base + "/logs", dict(entry, seq=3)).is_success
+    route = f"/api/v1/jobs/{job['job_id']}/logs"
+    params = dict(attempt_id=job["attempt_id"])
+    assert [r["seq"] for r in forge.get(route, params=params).json()] == [1]
+    assert forge.get("/api/v1/storage?project_id=11").json()["logs"] == 6
+    assert forge.get(route, params=dict(attempt_id="0" * 32)).status_code == 404
+    login(forge, 45)
+    for suffix in ("", "/stream"):
+        assert forge.get(route + suffix, params=params).status_code == 404
+    assert forge.get(f"/api/v1/runs/{job['run_id']}/artifacts").status_code == 404
+
+
+def test_old_evidence_makes_room_but_live_evidence_does_not(forge):
+    headers = login(forge)
+    cfg = forge.app.state.settings.scheduler
+    cfg.logs_bytes = 8
+    trigger(forge, headers)
+    first, base = attempt(forge)
+    entry = dict(step="check", seq=1, text="hello\n")
+    assert post(forge, base + "/logs", entry).is_success
+    assert post(forge, base + "/logs", dict(entry, seq=2)).status_code == 507
+    assert post(forge, base + "/finish", result("failed")).is_success
+    trigger(forge, headers)
+    second, base = attempt(forge)
+    assert post(forge, base + "/logs", entry).is_success
+    files = {f.name for f in (cfg.root / "log").iterdir()}
+    assert files == {second["attempt_id"]} and first["attempt_id"] not in files
+
+
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [
+        (b'<testsuite tests="1"><testcase name="a"/></testsuite>', (1, 0)),
+        (
+            b"<testsuites><testsuite><testcase><failure/></testcase></testsuite></testsuites>",
+            (1, 1),
+        ),
+        (b'<testsuite tests="0" errors="1"/>', (0, 1)),
+        (b'<!DOCTYPE x [<!ENTITY a "b">]><testsuite/>', None),
+        (b"<html/>", None),
+        (b"broken", None),
+    ],
+)
+def test_junit(report, expected):
+    import json
+
+    from fastapi import HTTPException
+    from forge_ci.scheduler.evidence import junit
+
+    if expected is None:
+        with pytest.raises(HTTPException):
+            junit(report)
+    else:
+        assert tuple(json.loads(junit(report)).values()) == expected
