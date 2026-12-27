@@ -1,0 +1,87 @@
+"""Authoritative GitHub reads. No webhook-controlled hosts or redirects."""
+
+import time
+from typing import Any
+
+import httpx
+import jwt
+
+from .inbox import label, positive, sha
+from .settings import GitHub, Project
+
+API = "https://api.github.com"
+
+
+class SyncFailure(Exception):
+    def __init__(self, code: str, delay: int = 0) -> None:
+        self.code = code
+        self.delay = delay
+
+
+def app_jwt(cfg: GitHub) -> str:
+    if not cfg.private_key:
+        raise SyncFailure("missing_key")
+    now = int(time.time())
+    return jwt.encode(
+        {"iat": now - 60, "exp": now + 480, "iss": str(cfg.app_id)},
+        cfg.private_key.read_bytes(),
+        algorithm="RS256",
+    )
+
+
+def checked(response: httpx.Response) -> Any:
+    headers = response.headers
+    if response.status_code == 429 or (
+        response.status_code == 403
+        and ("retry-after" in headers or headers.get("x-ratelimit-remaining") == "0")
+    ):
+        delay = int(headers.get("retry-after", "60"))
+        reset = int(headers.get("x-ratelimit-reset", "0")) - int(time.time())
+        raise SyncFailure("rate_limited", max(delay, reset))
+    if response.status_code in (403, 404, 422):
+        raise SyncFailure("access_denied")
+    return response.raise_for_status().json()
+
+
+def pull(raw: dict[str, Any], project: Project) -> dict[str, Any]:
+    head, base = raw["head"], raw["base"]
+    if positive(base["repo"]["id"]) != project.id or raw["state"] != "open":
+        raise ValueError
+    return dict(
+        project=project.id,
+        number=positive(raw["number"]),
+        title=label(raw["title"]),
+        author=label(raw["user"]["login"]),
+        head_sha=sha(head["sha"]),
+        base_sha=sha(base["sha"]),
+        ref=label(head["ref"]),
+        draft=bool(raw.get("draft")),
+        fork=not head.get("repo") or positive(head["repo"]["id"]) != project.id,
+    )
+
+
+def snapshot(http: httpx.Client, project: Project, auth: str) -> list[dict[str, Any]]:
+    token = checked(
+        http.post(
+            f"{API}/app/installations/{project.installation}/access_tokens",
+            headers={"Authorization": "Bearer " + auth},
+            json={"repository_ids": [project.id], "permissions": {"pull_requests": "read"}},
+        )
+    )
+    headers = {"Authorization": "Bearer " + label(token["token"])}
+    url = f"{API}/repos/{project.name}"
+    repo = checked(http.get(url, headers=headers))
+    if positive(repo["id"]) != project.id or repo["full_name"] != project.name:
+        raise SyncFailure("access_denied")
+    result: list[dict[str, Any]] = []
+    for page in range(1, 51):
+        response = http.get(
+            url + "/pulls", headers=headers, params={"state": "open", "per_page": 100, "page": page}
+        )
+        data = checked(response)
+        if not isinstance(data, list):
+            raise ValueError
+        result.extend(pull(item, project) for item in data)
+        if "next" not in response.links:
+            return result
+    raise SyncFailure("page_limit")

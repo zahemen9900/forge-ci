@@ -1,5 +1,6 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -12,6 +13,7 @@ from .api.middleware import RequestIdMiddleware
 from .config import Settings
 from .database.engine import create_db_engine, create_session_factory
 from .github import inbox
+from .github.sync import consume
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -20,9 +22,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        task = (
+            asyncio.create_task(consume(engine, settings))
+            if settings.github and settings.github.private_key
+            else None
+        )
         try:
             yield
         finally:
+            if task:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
             engine.dispose()
 
     app = FastAPI(
