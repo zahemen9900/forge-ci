@@ -1,0 +1,283 @@
+.ci {
+  overflow-wrap: anywhere;
+}
+.ci section + section,
+.new-run,
+.ci .storage,
+.ci [role="alert"] {
+  margin-bottom: 16px;
+}
+.ci .worker {
+  margin-top: 16px;
+}
+.ci [role="alert"] {
+  color: var(--amber);
+}
+.ci button,
+.ci select,
+.ci input {
+  font-size: 14px;
+  color: var(--ink);
+  padding: 9px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--surface);
+  max-width: 100%;
+  min-width: 0;
+}
+.ci button {
+  margin: 0;
+  gap: 7px;
+}
+.ci button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--tint);
+}
+.ci button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.ci button.primary {
+  background: #5542cb;
+  color: white;
+  border-color: #5542cb;
+}
+.row,
+.actions,
+.ci .storage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.actions {
+  margin-left: auto;
+}
+.ci .role,
+.badge {
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 4px 9px;
+  color: var(--sub);
+  background: var(--bg);
+}
+.ci .role {
+  text-transform: capitalize;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.4;
+}
+.badge:before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
+}
+.badge:is([data-status="online"], [data-status="succeeded"]) {
+  color: var(--green);
+}
+.badge:is(
+  [data-status="queued"],
+  [data-status="running"],
+  [data-status="leased"]
+),
+.ci .role {
+  color: var(--accent);
+  background: var(--tint);
+}
+.badge:is(
+  [data-status="failed"],
+  [data-status="offline"],
+  [data-status="infrastructure_error"],
+  [data-status="blocked"],
+  [data-status="timed_out"]
+) {
+  color: var(--amber);
+}
+.ci small,
+.new-run label,
+.ci summary {
+  color: var(--sub);
+  font:
+    13px/1.6 system-ui,
+    sans-serif;
+}
+.ci small,
+.new-run select {
+  display: block;
+}
+.new-run > .primary {
+  margin-left: auto;
+}
+.new-run section,
+.new-run select {
+  margin-top: 8px;
+}
+.new-run .row {
+  align-items: flex-end;
+}
+.new-run label {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.new-run select {
+  width: 100%;
+}
+.run-layout {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(280px, 32%) minmax(0, 1fr);
+  gap: 16px;
+}
+.history {
+  padding: 0;
+  max-height: 75vh;
+  overflow: auto;
+}
+.history h2 {
+  padding: 16px 18px;
+}
+.history button,
+.jobs button {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  width: 100%;
+  text-align: left;
+  border-radius: 0;
+  padding: 14px 16px;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-top-color: var(--edge);
+}
+.history button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.history button:focus-visible {
+  outline-offset: -4px;
+}
+.history small {
+  width: 100%;
+  font-size: 12px;
+}
+.ci summary {
+  cursor: pointer;
+  margin-top: 8px;
+}
+.ci details p {
+  margin: 5px 0;
+}
+.jobs {
+  margin: 20px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.jobs button {
+  padding: 9px;
+}
+.jobs button:last-child {
+  margin-bottom: 0;
+}
+.step {
+  margin-top: 10px;
+  font-size: 14px;
+}
+.log-tools {
+  margin: 22px 0 12px;
+}
+.log-tools input {
+  margin-left: auto;
+  width: 160px;
+}
+.ci pre {
+  margin: 0;
+  background: #151924;
+  color: #e1e4f0;
+  padding: 16px;
+  white-space: pre-wrap;
+  font:
+    13px/1.7 ui-monospace,
+    monospace;
+  min-height: 110px;
+  max-height: 390px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid #353a4b;
+}
+.artifacts {
+  margin-top: 22px;
+}
+.ci article {
+  border-top: 1px solid var(--edge);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.ci a {
+  padding: 6px 0;
+  color: var(--accent);
+}
+.ci svg {
+  flex-shrink: 0;
+}
+.ci .storage {
+  justify-content: space-between;
+  padding-right: 8%;
+  font-weight: 600;
+}
+.storage small {
+  text-transform: capitalize;
+}
+.worker-info {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 1fr 1.25fr;
+  gap: 12px;
+  margin: 16px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+  font-size: 14px;
+}
+.worker a {
+  margin-top: 14px;
+}
+@media (max-width: 840px) {
+  .run-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .history {
+    max-height: 240px;
+  }
+  .worker-info {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .ci section:not(.history) {
+    padding: 16px;
+  }
+  .ci .storage h2,
+  .actions {
+    width: 100%;
+  }
+  .ci .repository {
+    gap: 8px;
+  }
+  .ci .repository select {
+    width: 100%;
+    order: 3;
+  }
+  .ci .role {
+    margin-left: auto;
+  }
+  .ci .log-tools input {
+    flex: 1 1 120px;
+  }
+  .ci pre {
+    font-size: 12px;
+    padding: 10px;
+  }
+}

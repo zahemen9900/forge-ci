@@ -5,7 +5,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65535)
 const baseURL = "http://127.0.0.1:" + port;
 export default defineConfig({
   testDir: "e2e",
-  outputDir: process.env.TEST_WORK ? "test-results/live" : "test-results/mocked",
+  outputDir: process.env.TEST_WORK
+    ? "test-results/live"
+    : "test-results/mocked",
   use: { browserName: "chromium", baseURL, trace: "retain-on-failure" },
   webServer: {
     command: "npm run dev -- --port " + port,
@@ -13,7 +15,7 @@ export default defineConfig({
     reuseExistingServer: false,
   },
   projects: [
-    { name: "mocked", testMatch: "dashboard.spec.ts" },
+    { name: "mocked", testMatch: ["dashboard.spec.ts", "ci.spec.ts"] },
     { name: "live", testMatch: "live-health.spec.ts", timeout: 100000 },
   ],
 });
