@@ -9,7 +9,7 @@ from forge_contracts.jobs import RunnerPoll
 
 from .worker import PREFIX, Canceled, Check, Expired, Lease, Lines, Lost, Write
 
-# The API ends a runner after 90 seconds without a heartbeat.
+# Must stay shorter than the API's LEASE for runners.
 GRACE = 60.0
 RESULT = re.compile(r"completed with result: (\w+)")
 

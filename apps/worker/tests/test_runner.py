@@ -163,10 +163,11 @@ def test_job_survives_a_short_api_restart(
 
 
 def test_grace_is_shorter_than_the_api_lease() -> None:
+    from forge_ci.actions.state import LEASE
     from forge_worker.runner import GRACE
 
     # One more heartbeat and its timeout can pass after the grace check.
-    assert GRACE + worker.HEARTBEAT_SECONDS + 5 < 90
+    assert GRACE + worker.HEARTBEAT_SECONDS + 5 < LEASE
 
 
 @pytest.mark.parametrize("error", [None, TimeoutError, ConnectionRefusedError])

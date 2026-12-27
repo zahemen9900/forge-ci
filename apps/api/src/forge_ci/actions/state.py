@@ -19,7 +19,8 @@ from .config import Actions
 from .provider import GitHubActions
 
 logger = logging.getLogger("uvicorn.error")
-LEASE = 45
+# Longer than the worker keeps a job without us, so an API restart never loses one.
+LEASE = 90
 IDLE = 120
 KEEP = 30 * 86400
 RESYNC = 300
@@ -192,8 +193,7 @@ def reserve(engine: Engine, cfg: GitHub, actions: Actions, worker: str) -> Row |
                 project=job["project"],
                 worker=worker,
                 now=now,
-                # GitHub is contacted before the worker's first heartbeat.
-                expires=now + 90,
+                expires=now + LEASE,
                 deadline=now + actions.timeout,
             )
             db.execute(
