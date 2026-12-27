@@ -9,3 +9,22 @@ def isolated_settings(tmp_path, monkeypatch):
         if key.startswith("FORGE_CI_"):
             monkeypatch.delenv(key)
     monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture
+def unmigrated_app(tmp_path, monkeypatch):
+    from forge_ci.config import Settings
+    from forge_ci.main import create_app
+
+    monkeypatch.setenv("FORGE_CI_DATABASE_PATH", str(tmp_path / "data" / "test.db"))
+    settings = Settings(_env_file=None)
+    return create_app(settings), settings
+
+
+@pytest.fixture
+def migrated_app(unmigrated_app):
+    from alembic import command
+    from forge_ci.migrations import migration_config
+
+    command.upgrade(migration_config(), "head")
+    return unmigrated_app
