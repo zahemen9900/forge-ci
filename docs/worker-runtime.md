@@ -28,6 +28,8 @@ The worker runs as `forge-runner` with its own rootless Docker daemon and takes 
 
 An Actions job runs GitHub's runner as UID 1001. It has internet access and a cache volume for its repository. It gets no host folder and no Docker socket.
 
+The volume keeps downloads for npm, pnpm, Yarn, pip, uv, Go, Cargo, Gradle, Maven and Playwright, and tools from `setup-*` actions. Playwright system libraries are not kept. Workflows that run `mvn install` also leave their own packages there. Other tools can use a folder under `/cache`. A job that sets its own cache location uses that instead.
+
 A native job runs as UID 65532 with a read-only root, no capabilities and no network. Its image must be pinned by digest and provide `/bin/sleep`, `/bin/sh`, GNU `/bin/tar` and `/usr/bin/python3`.
 
 ## Native job lifecycle and evidence

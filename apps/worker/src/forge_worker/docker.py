@@ -111,7 +111,19 @@ CACHE_ENV = {
     "GOMODCACHE": "go",
     "RUNNER_TOOL_CACHE": "tools",
     "AGENT_TOOLSDIRECTORY": "tools",
+    "PLAYWRIGHT_BROWSERS_PATH": "playwright",
 }
+# These tools keep credentials beside their downloads, so share only the downloads.
+# Real mounts, unlike symlinks, also work with workflows that use actions/cache.
+CACHE_HOME = {
+    ".cargo/registry": "cargo/registry",
+    ".cargo/git": "cargo/git",
+    ".gradle/caches": "gradle/caches",
+    ".gradle/wrapper": "gradle/wrapper",
+    ".m2/repository": "maven/repository",
+    ".m2/wrapper": "maven/wrapper",
+}
+CACHE_TARGETS = {"/cache", *("/home/runner/" + path for path in CACHE_HOME)}
 RUNNER_UID = 1001
 RUNNER_PIDS = 4096
 # The configuration arrives on stdin so it never appears in a host process list.
@@ -141,6 +153,11 @@ def runner_flags(name: str, image: str, project: int, cpu: float, memory: int) -
         "--ulimit=core=0",
         f"--volume=forge-cache-{project}:/cache",
         *(f"--env={key}=/cache/{folder}" for key, folder in CACHE_ENV.items()),
+        *(
+            f"--mount=type=volume,source=forge-cache-{project},"
+            f"target=/home/runner/{path},volume-subpath={folder}"
+            for path, folder in CACHE_HOME.items()
+        ),
         "--workdir=/home/runner",
         "--entrypoint=/bin/sh",
         image,
@@ -296,6 +313,21 @@ class Docker:
                 f"{RUNNER_UID}:{RUNNER_UID}",
                 "/cache",
             )
+        # Docker mounts only folders that exist. Create them as the runner, never as root,
+        # because an earlier job controls what is in the volume.
+        self.call(
+            "run",
+            "--rm",
+            "--label=" + LABEL,
+            "--pull=never",
+            "--network=none",
+            f"--user={RUNNER_UID}",
+            f"--volume={name}:/cache",
+            "--entrypoint=/bin/mkdir",
+            image,
+            "-p",
+            *("/cache/" + folder for folder in CACHE_HOME.values()),
+        )
         used[name] = time.time()
         (limits.STORE / "caches.json").write_text(json.dumps(used))
 
@@ -319,7 +351,10 @@ class Docker:
                 raise ValueError("container did not start")
             host = found["HostConfig"]
             require(not host["Privileged"] and not host["Devices"])
-            require([m["Destination"] for m in found["Mounts"]] == ["/cache"])
+            volume = f"forge-cache-{project}"
+            mounts = found["Mounts"]
+            require(all(m["Type"] == "volume" and m["Name"] == volume for m in mounts))
+            require(sorted(m["Destination"] for m in mounts) == sorted(CACHE_TARGETS))
             limits.verify_runner(found["State"]["Pid"], found["Id"], cpu, memory, RUNNER_PIDS)
             return config.encode() + b"\n"
 

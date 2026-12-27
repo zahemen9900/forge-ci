@@ -139,9 +139,12 @@ def resync(engine: Engine, cfg: GitHub) -> None:
             key = f"poll:{p.id}:{now // RESYNC}"
             enqueue(db, key, digest(key), [p], "manual", "sync", {})
         old = dict(old=now - 86400)
-        where = """delivery LIKE 'poll:%' AND status IN ('done','failed','superseded') AND delivery
-          IN (SELECT id FROM receipts WHERE received<:old)"""
-        db.execute(text("DELETE FROM deliveries WHERE " + where), old)
+        db.execute(
+            text("""DELETE FROM deliveries WHERE delivery LIKE 'poll:%' AND
+            status IN ('done','failed','superseded') AND delivery IN
+            (SELECT id FROM receipts WHERE received<:old)"""),
+            old,
+        )
         db.execute(
             text("""DELETE FROM receipts WHERE id LIKE 'poll:%' AND received<:old AND id NOT IN
             (SELECT delivery FROM deliveries)"""),

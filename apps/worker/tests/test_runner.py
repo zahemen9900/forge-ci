@@ -6,7 +6,14 @@ from pathlib import Path
 import httpx
 import pytest
 from forge_worker import limits, worker
-from forge_worker.docker import RUNNER_START, runner_flags, stream
+from forge_worker.docker import (
+    CACHE_HOME,
+    CACHE_TARGETS,
+    RUNNER_START,
+    Docker,
+    runner_flags,
+    stream,
+)
 from forge_worker.runner import Runner
 from forge_worker.worker import Check, Write
 
@@ -186,3 +193,32 @@ def test_only_a_refusal_proves_the_network_rules(
     else:
         with pytest.raises(ValueError, match="network rules"):
             limits.verify_firewall()
+
+
+def test_caches_share_downloads_but_not_credentials() -> None:
+    args = runner_flags("forge-x", "image", 11, 2, 4096)
+    assert "--env=PLAYWRIGHT_BROWSERS_PATH=/cache/playwright" in args
+    mounts = [arg for arg in args if arg.startswith("--mount=")]
+    assert len(mounts) == len(CACHE_HOME)
+    assert all("source=forge-cache-11," in mount for mount in mounts)
+    # Cargo, Gradle and Maven keep credentials directly in these folders.
+    assert not CACHE_TARGETS & {"/home/runner/" + p for p in (".cargo", ".gradle", ".m2")}
+    dockerfile = Path(__file__).parents[2] / "cli/src/forge_cli/remote/Dockerfile"
+    assert all("~/" + path in dockerfile.read_text() for path in CACHE_HOME)
+
+
+def test_cache_folders_are_never_created_as_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def call(self: Docker, *args: str, data: bytes = b"") -> bytes:
+        calls.append(args)
+        return b"forge-cache-11" if args[:2] == ("volume", "ls") else b""
+
+    monkeypatch.setattr(Docker, "call", call)
+    monkeypatch.setattr(limits, "STORE", tmp_path)
+    Docker().prepare_cache(11, "image")
+    [create] = [args for args in calls if args[0] == "run"]
+    assert "--user=1001" in create and "--network=none" in create
+    assert set(create) >= {"/cache/" + folder for folder in CACHE_HOME.values()}

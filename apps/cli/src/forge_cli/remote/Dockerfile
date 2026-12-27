@@ -7,3 +7,6 @@ RUN apt-get update \
       python3-venv rsync unzip wget xz-utils zip zstd \
  && apt-get clean
 USER runner
+# Caches are mounted here. Docker would otherwise create the parents owned by root.
+RUN mkdir -p ~/.cargo/registry ~/.cargo/git ~/.gradle/caches ~/.gradle/wrapper \
+      ~/.m2/repository ~/.m2/wrapper

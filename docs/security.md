@@ -23,7 +23,7 @@ Jobs may use `sudo` inside their container, because workflows expect it. That us
 
 ## Things to know
 
-- A cache volume is shared by all branches of a repository. A collaborator could poison it for later jobs.
+- A cache volume is shared by all branches of a repository. A collaborator could poison it for later jobs. For Cargo, Gradle and Maven only download folders are shared, so credentials saved in their settings files are not kept.
 - Jobs can use the public internet, so a job can send out anything it can read, including the secrets its workflow receives.
 - GitHub requires the Administration permission to add a repository runner. Protect root access to the VPS accordingly.
 - The runner image is rebuilt weekly from GitHub's published `latest` tag, because GitHub rejects old runners. It is not pinned to a digest.
