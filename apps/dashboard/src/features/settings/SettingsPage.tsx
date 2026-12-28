@@ -3,7 +3,7 @@ import { Terminal, Sun, Moon, Copy, Check } from "lucide-react";
 import { useTheme } from "../../app/theme";
 const commands = [
   ["forge repos", "Refresh the repositories you enabled on GitHub"],
-  ["forge connect", "Upgrade Forge CI or change its CPU and memory limits"],
+  ["forge setup", "Upgrade Forge CI or change its CPU and memory limits"],
   ["forge status", "Show services and recent messages"],
   ["forge uninstall", "Remove Forge CI from the VPS"],
 ];

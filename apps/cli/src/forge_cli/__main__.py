@@ -1,16 +1,19 @@
 """forge: turn a VPS you already pay for into a CI runner."""
 
 import argparse
+import contextlib
 import io
 import json
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
 import time
 import webbrowser
+from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from importlib.resources import files
 from pathlib import Path
@@ -18,12 +21,19 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import host
+from . import host, ui, wizard
 from .github import Setup, exchange
 from .ssh import INSTALLED, Disconnected, Failure, Server
 
 REMOTE = files("forge_cli") / "remote"
 STAGE = ".cache/forge-ci-install"
+DASHBOARD_PORT = 8421
+PLAN = """This will
+  - install rootless Docker, updating an existing package only if Docker requires it
+  - create two system accounts, one disk file and four services
+  - block CI jobs from reaching this server's own services and private networks
+
+It will not restart other services or open any port."""
 
 
 def confirm(question: str, yes: bool) -> None:
@@ -54,17 +64,19 @@ def check(server: Server, options: list[str]) -> dict[str, str]:
     def gib(key: str) -> str:
         return f"{int(found[key]) / 1024:.1f} GiB"
 
+    installed = "installed" if found["installed"] == "yes" else "not installed"
     print(f"""
-{server.target}
-  System      {found["os"]}, {found["cpus"]} cores, {gib("ram_mb")} RAM ({gib("available_mb")} free)
-  Disk        {gib("disk_free_mb")} free
-  Forge CI    {"installed" if found["installed"] == "yes" else "not installed"}
+  {server.target}
+    System      {found["os"]}, {found["cpus"]} cores
+    Memory      {gib("ram_mb")}, {gib("available_mb")} free
+    Disk        {gib("disk_free_mb")} free
+    Forge CI    {installed}
 
-CI would be limited to
-  Processor   {found["budget_cpus"]} cores, at low priority
-  Memory      {gib("budget_memory_mb")}, no swap
-  Disk        {found["budget_disk_gb"]} GiB, reserved in one file
-  Pauses when less than {gib("disk_reserve_mb")} of disk is free or memory runs low
+  CI would be limited to
+    Processor   {found["budget_cpus"]} cores, at low priority
+    Memory      {gib("budget_memory_mb")}, no swap
+    Disk        {found["budget_disk_gb"]} GiB, reserved in one file
+    Pauses when less than {gib("disk_reserve_mb")} of disk is free or memory runs low
 """)
     if problems:
         raise Failure("This server is not ready:\n" + "\n".join("  - " + p for p in problems))
@@ -94,7 +106,13 @@ def wheel() -> tuple[str, bytes]:
     return item["filename"], httpx.get(item["url"], timeout=60).raise_for_status().content
 
 
+def require_build() -> None:
+    if not (REMOTE / "requirements.txt").is_file():
+        raise Failure("This copy of Forge CI is not built yet. Run: make dashboard")
+
+
 def bundle() -> bytes:
+    require_build()
     name, content = wheel()
     items = {name: content}
     for file in ("install.sh", "Dockerfile", "requirements.txt"):
@@ -111,13 +129,31 @@ def bundle() -> bytes:
 
 def install(server: Server, script: str, options: list[str]) -> None:
     """Follow the installer. It runs as a service, so a lost connection cannot stop it."""
-    server.sudo("true")
+    server.unlock()
+    if not ui.live():
+        follow(server, script, options, None)
+        return
+    print()
+    try:
+        with ui.Progress() as progress:
+            follow(server, script, options, progress.line)
+    except KeyboardInterrupt:
+        raise Failure("Stopped watching. The VPS keeps installing. Run: forge setup") from None
+
+
+def follow(
+    server: Server, script: str, options: list[str], each: Callable[[str], None] | None
+) -> None:
     for _ in range(20):
         try:
-            server.sudo("bash", script, "detach", *options, show=True)
+            server.sudo("bash", script, "detach", *options, show=not each, each=each)
             return
         except Disconnected:
-            print("\nConnection lost. The VPS keeps installing. Reconnecting…", flush=True)
+            lost = "Connection lost. The VPS keeps installing. Reconnecting…"
+            if each:
+                each("==> " + lost)
+            else:
+                print("\n" + lost, flush=True)
             time.sleep(15)
             options = ["--attach"]
     raise Failure("The VPS stopped answering. Run forge connect again when it is back.")
@@ -130,27 +166,83 @@ def connect(args: argparse.Namespace) -> None:
     if args.command == "check":
         print("This server is ready. Nothing was changed.")
         return
-    print("""This will
-  - install rootless Docker, updating an existing package only if Docker requires it
-  - create two system accounts, one disk file and four services
-  - block CI jobs from reaching this server's own services and private networks
-
-It will not restart other services or open any port.
-""")
+    print(PLAN + "\n")
     again = found["installed"] == "yes"
     if again:
         print("Forge CI is already installed. A job that is running now will be stopped.\n")
     confirm("Reinstall Forge CI?" if again else "Install Forge CI?", args.yes)
+    if deploy(server, options):
+        print("\nYour VPS is ready and still connected to GitHub.\n  forge open")
+    else:
+        print("\nYour VPS is ready. Next, connect GitHub:\n  forge github")
+
+
+def deploy(server: Server, options: list[str]) -> bool:
+    """Install and remember the server. Return whether GitHub is already connected."""
     package = bundle()
     unpack = f"umask 077 && mkdir -p {STAGE} && tar -xzf - -C {STAGE} && cd {STAGE} && pwd"
     folder = server.run("sh", "-c", unpack, data=package).strip()
     install(server, folder + "/install.sh", options)
     server.save()
     probe = "test -e /etc/forge-ci/github.env && echo yes || echo no"
-    if server.sudo("sh", "-c", probe).strip() == "yes":
-        print("\nYour VPS is ready and still connected to GitHub.\n  forge open")
+    return server.sudo("sh", "-c", probe).strip() == "yes"
+
+
+def setup(args: argparse.Namespace) -> None:
+    if not sys.stdin.isatty():
+        raise Failure(
+            "Setup asks questions, so it needs a terminal. In a script, use forge connect."
+        )
+    require_build()
+    ui.banner()
+    saved = None
+    with contextlib.suppress(Failure):
+        saved = Server.load()
+    server = wizard.server(saved)
+    found, options = wizard.limits(lambda sizes: check(server, sizes))
+    ui.title("Install")
+    ui.note(PLAN)
+    if found["installed"] == "yes":
+        ui.note("\nForge CI is already installed here. A job that is running now will be stopped.")
+    print()
+    if not ui.yes("Start?"):
+        raise Failure("  Nothing was changed.")
+    connected = deploy(server, options)
+    ui.good("Your VPS is ready")
+    if not connected:
+        ui.title("GitHub")
+        ui.note(
+            "Forge creates a private GitHub App that only you own. You approve it in your browser."
+        )
+        if not ui.yes("Connect GitHub now?"):
+            ui.note("Run this when you are ready: forge github")
+            return
+        github(wizard.owner("Forge CI " + host.suffix()))
+    ui.title("Dashboard")
+    if ui.yes("Open it now?"):
+        tunnel(argparse.Namespace(local_port=None, no_browser=False))
     else:
-        print("\nYour VPS is ready. Next, connect GitHub:\n  forge github")
+        ui.note("Open it any time: forge open")
+
+
+def home(args: argparse.Namespace) -> None:
+    """Plain `forge`: set up the first time, then show where things are."""
+    try:
+        server = Server.load()
+    except Failure:
+        setup(args)
+        return
+    ui.banner()
+    ui.good(f"Connected to {server.target}\n")
+    for command, text in (
+        ("forge open", "Open the dashboard"),
+        ("forge status", "Show services and recent messages"),
+        ("forge github", "Connect GitHub"),
+        ("forge repos", "Refresh the enabled repositories"),
+        ("forge setup", "Upgrade, change the limits or use another VPS"),
+        ("forge --help", "Everything else"),
+    ):
+        print(f"  {ui.paint(command.ljust(14), ui.ACCENT)}  {text}")
 
 
 def refresh(server: Server) -> list[dict[str, object]]:
@@ -204,20 +296,31 @@ def repos(args: argparse.Namespace) -> None:
         print("No private repositories are enabled for this app on GitHub.")
 
 
+def free_port(wanted: int | None) -> int:
+    """Return a free local port, so a sign-in link never reaches another program."""
+    for port in (DASHBOARD_PORT, 0) if wanted is None else (wanted,):
+        with socket.socket() as probe:
+            # As ssh does. A port that was just closed can be used again.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            with contextlib.suppress(OSError):
+                probe.bind(("127.0.0.1", port))
+                return int(probe.getsockname()[1])
+    raise Failure(f"Port {wanted} is already in use on this computer. Try: forge open")
+
+
 def tunnel(args: argparse.Namespace) -> None:
     server = Server.load()
+    port = free_port(args.local_port)
     link = server.sudo("bash", INSTALLED, "admin", "login-link").strip()
     if not re.fullmatch(r"/api/v1/auth/local\?token=[A-Za-z0-9_-]+", link):
         raise Failure("The VPS returned an unexpected sign-in link.")
-    base = f"http://127.0.0.1:{args.local_port}"
-    forward = f"127.0.0.1:{args.local_port}:127.0.0.1:8420"
+    base = f"http://127.0.0.1:{port}"
+    forward = f"127.0.0.1:{port}:127.0.0.1:8420"
     process = subprocess.Popen(server.ssh("-N", "-o", "ExitOnForwardFailure=yes", "-L", forward))
     try:
         for _ in range(60):
             if process.poll() is not None:
-                raise Failure(
-                    f"Could not open port {args.local_port}. Try: forge open --local-port 8500"
-                )
+                raise Failure("Could not connect to the dashboard. Try again: forge open")
             try:
                 if httpx.get(base + "/health/live", timeout=2).status_code == 200:
                     break
@@ -268,10 +371,13 @@ def main() -> None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(prog="forge", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser.set_defaults(run=home)
+    commands = parser.add_subparsers(dest="command")
+    p = commands.add_parser("setup", help="Set up a VPS step by step")
+    p.set_defaults(run=setup)
     for name, text in (
         ("check", "Check a VPS without changing it"),
-        ("connect", "Set up a VPS as your CI runner"),
+        ("connect", "Set up a VPS without questions, for scripts"),
     ):
         p = commands.add_parser(name, help=text)
         p.add_argument("target", help="user@host or an SSH host alias")
@@ -292,7 +398,7 @@ def main() -> None:
     p = commands.add_parser("repos", help="Refresh the enabled repositories")
     p.set_defaults(run=repos)
     p = commands.add_parser("open", help="Open the dashboard on this computer")
-    p.add_argument("--local-port", type=int, default=8421)
+    p.add_argument("--local-port", type=int, help=f"default {DASHBOARD_PORT}, or any free port")
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(run=tunnel)
     p = commands.add_parser("status", help="Show services and recent messages")
@@ -319,7 +425,7 @@ def main() -> None:
         sys.exit(f"{exc}")
     except httpx.HTTPError as exc:
         sys.exit(f"Could not reach GitHub or PyPI: {type(exc).__name__}")
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         sys.exit("\nStopped.")
 
 

@@ -50,7 +50,7 @@ it("navigates all pages", async () => {
     ["Pull requests", "No pull requests yet"],
     ["Runs", "No runs yet"],
     ["Workers", "No workers registered"],
-    ["Settings", "forge connect"],
+    ["Settings", "forge setup"],
   ]) {
     await user.click(screen.getByRole("link", { name }));
     expect(screen.getByRole("heading", { name })).toBeVisible();
