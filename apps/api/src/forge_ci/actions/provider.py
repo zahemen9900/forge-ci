@@ -37,9 +37,12 @@ class GitHubActions:
         self.failures: dict[int, str] = {}
         # When to list an installation again, after it failed.
         self.paused: dict[int, float] = {}
+        # Whether GitHub limited a repository read in the latest cycle.
+        self.limited = False
 
     def token(self, p: Project) -> str:
-        return self.issue(p, p.name, {"repository_ids": [p.id], "permissions": PERMISSIONS})
+        scope = {"repository_ids": [p.id], "permissions": PERMISSIONS}
+        return self.issue(p, f"repository {p.id}", scope)
 
     def issue(self, p: Project, key: str, scope: dict[str, Any]) -> str:
         expires, token = self.tokens.get(key, (0.0, ""))
@@ -56,7 +59,7 @@ class GitHubActions:
         return token
 
     def get(self, p: Project, path: str) -> Any:
-        return self.read(p.name, self.token(p), f"/repos/{p.name}{path}")
+        return self.read(f"repository {p.id}", self.token(p), f"/repos/{p.name}{path}")
 
     def read(
         self, key: str, token: str, path: str, keep: Callable[[Any], Any] = lambda data: data

@@ -2,6 +2,7 @@
 
 import logging
 import time
+from collections.abc import Iterator
 from typing import Any
 from uuid import uuid4
 
@@ -173,7 +174,7 @@ def pushes(github: GitHub, api: GitHubActions) -> dict[int, int]:
     return found
 
 
-def due(engine: Engine, github: GitHub, api: GitHubActions) -> list[Project]:
+def due(engine: Engine, github: GitHub, api: GitHubActions) -> Iterator[Project]:
     """Choose what to read now, so that many repositories do not delay each other.
 
     Repositories with unfinished jobs are always read. The others take turns in three
@@ -184,30 +185,32 @@ def due(engine: Engine, github: GitHub, api: GitHubActions) -> list[Project]:
             db, "SELECT project,max(status!='completed') busy FROM actions_jobs GROUP BY project"
         )
     used = {r["project"]: r["busy"] for r in found}
+    # A slow listing must not make a waiting job look out of date, so these come first.
+    yield from (p for p in github.projects if used.get(p.id))
     pushed = pushes(github, api)
     recent = time.time() - RECENT
-    busy: list[Project] = []
     groups: tuple[list[Project], ...] = ([], [], [])
     for p in github.projects:
-        if used.get(p.id):
-            busy.append(p)
-        else:
+        if not used.get(p.id):
             groups[0 if pushed.get(p.id, 0) >= recent else 1 if p.id in used else 2].append(p)
     for group in groups:
         # The longest wait comes first. After a restart, that is the newest push.
         group.sort(key=lambda p: (api.polled.get(p.id, 0.0), -pushed.get(p.id, 0)))
-    return busy + [p for group in groups for p in group[:BATCH]]
+        yield from group[:BATCH]
 
 
 def poll(engine: Engine, github: GitHub, cfg: Actions, api: GitHubActions) -> dict[int, str]:
     """Return a failure code per repository. One bad repository cannot stop the others."""
+    api.limited = False
     for p in due(engine, github, api):
         api.polled[p.id] = time.monotonic()
         try:
             refresh(engine, cfg, api, p)
             api.failures.pop(p.id, None)
         except FAILURES as exc:
-            api.failures[p.id] = exc.code if isinstance(exc, SyncFailure) else "provider_error"
+            code = exc.code if isinstance(exc, SyncFailure) else "provider_error"
+            api.failures[p.id] = code
+            api.limited |= code == "rate_limited"
     try:
         tidy(engine, github, api)
     except FAILURES as exc:
@@ -278,6 +281,7 @@ def watch(
         if known.get(project) == code:
             continue
         logger.warning("Repository %s: %s", project, code)
-    if "rate_limited" in failures.values():
+    # An older failure stays listed until that repository's next turn. It must not slow the rest.
+    if api.limited:
         return 120, failures
     return 10, failures

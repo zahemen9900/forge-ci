@@ -9,6 +9,7 @@ from forge_ci.actions import provider, state
 from forge_ci.actions.config import Actions
 from forge_ci.actions.provider import PERMISSIONS, GitHubActions
 from forge_ci.github.auth import login_link
+from forge_ci.github.provider import SyncFailure
 from forge_ci.main import create_app
 from sqlalchemy import text
 from test_github import PROJECT, REPO, SHA, login, reconcile, send
@@ -220,6 +221,38 @@ def test_a_failed_listing_is_paused_and_every_repository_still_gets_a_turn(forge
     assert len({p for c in cycles for p in c}) == 200
     lists = [p for _, p, _ in forge.fake.requests if p == "/installation/repositories"]
     assert len(lists) == 2  # One for each installation.
+
+
+def test_one_rate_limit_does_not_slow_every_later_cycle(forge, many, monkeypatch):
+    """Its repository waits for its turn again, but the others must not wait for it."""
+    app = forge.app.state
+    github = app.settings.github
+    monkeypatch.setattr(state, "resync", lambda *args: None)
+    answers = iter([SyncFailure("rate_limited")])
+
+    def refresh(engine, cfg, api, p):
+        if failure := next(answers, None):
+            raise failure
+
+    monkeypatch.setattr(state, "refresh", refresh)
+    first = github.projects[0]
+    extra = [first.model_copy(update=dict(id=n, name=f"acme/r{n}")) for n in range(1000, 1198)]
+    busy = github.model_copy(update=dict(projects=[*github.projects, *extra]))
+    delays = [
+        state.watch(app.engine, busy, app.settings.actions, app.actions_api)[0] for _ in range(4)
+    ]
+    assert delays == [120, 10, 10, 10]
+
+
+def test_repositories_with_jobs_are_read_before_the_listing(forge, monkeypatch):
+    """A slow listing must not make a waiting job look out of date."""
+    monkeypatch.setattr(state, "BATCH", 1)
+    forge.fake.add(1)
+    poll(forge)
+    forge.fake.requests.clear()
+    poll(forge)
+    paths = [path for _, path, _ in forge.fake.requests]
+    assert paths.index("/repos/acme/one") < paths.index("/installation/repositories")
 
 
 def test_few_repositories_are_all_read_without_a_listing(forge):
