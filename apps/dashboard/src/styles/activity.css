@@ -655,7 +655,7 @@ body:has(dialog[open]) {
   flex-wrap: wrap;
   margin-bottom: 8px;
 }
-.output .step-list button {
+.output .step-list .step-toggle {
   width: 100%;
   text-align: left;
   border: 0;
@@ -664,14 +664,29 @@ body:has(dialog[open]) {
   padding: 10px 4px;
   font-size: 13px;
 }
-.step-list button > span:first-child {
+.step-list .step-toggle > span:first-child {
   flex: 1;
   min-width: 0;
+}
+.ci .step-toggle[aria-expanded="true"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.step-toggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.step-output:not([hidden]) {
+  padding: 0 8px 14px;
+  border-left: 2px solid var(--orange);
+  display: flow-root;
+}
+.step-output .log-header {
+  margin-top: 10px;
 }
 .step-list .badge {
   font-size: 11px;
 }
-.step-list button > code {
+.step-list .step-toggle > code {
   color: var(--sub);
   font-size: 11px;
 }
@@ -730,7 +745,7 @@ body:has(dialog[open]) {
   .split .job-list {
     position: static;
   }
-  .step-list button > code {
+  .step-list .step-toggle > code {
     display: none;
   }
 }

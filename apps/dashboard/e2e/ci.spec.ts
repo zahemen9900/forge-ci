@@ -342,3 +342,60 @@ test("run lifecycle, stream resume, paginated history, worker controls and proje
   await expect(button("Resume")).toHaveCount(0);
   await expect(button("Drain")).toHaveCount(0);
 });
+
+test("Actions steps expand inline and collapse back to the job log", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.route("**/projects/11/actions", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        runs_on: ["self-hosted"],
+        failure: null,
+        jobs: [
+          {
+            id: 1,
+            name: "Build",
+            workflow: "CI",
+            sha,
+            branch: "main",
+            created,
+            started: created,
+            completed: created + 10,
+            status: "completed",
+            conclusion: "success",
+            runnable: true,
+            url: "https://github.com/acme/retrieval/actions/runs/1/job/1",
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/projects/11/actions/1*", (route) => {
+    const step = new URL(route.request().url()).searchParams.get("step");
+    return route.fulfill({
+      json: {
+        steps: ["Set up job", "Checkout"].map((name, i) => ({
+          name,
+          number: i + 1,
+          status: "completed",
+          conclusion: "success",
+        })),
+        logs: step ? "Output for " + step : "Full job output",
+        log_state: "available",
+      },
+    });
+  });
+  await page.goto("/runs?project=11");
+  const setup = page.getByRole("button", { name: /Set up job/ });
+  await setup.click();
+  await expect(setup).toHaveAttribute("aria-expanded", "true");
+  await expect(setup.locator("+ div pre")).toHaveText("Output for 1");
+  const checkout = page.getByRole("button", { name: /Checkout/ });
+  await checkout.press("Enter");
+  await expect(setup).toHaveAttribute("aria-expanded", "false");
+  await expect(checkout.locator("+ div pre")).toHaveText("Output for 2");
+  await checkout.click();
+  await expect(page.getByText("Full job output")).toBeVisible();
+});

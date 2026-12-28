@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { RefreshCw, Terminal, Download, ChevronRight } from "lucide-react";
 import { useRead, type ActionsJob, type Scope } from "../../api/ci";
 import { duration } from "./timing";
@@ -35,38 +35,15 @@ export function ActionOutput({
   job: ActionsJob;
 }) {
   const [step, setStep] = useState<number | null>(null);
-  const [query, setQuery] = useState("");
+  const id = useId();
   const path = "projects/" + scope.project.id + "/actions/" + job.id;
   const result = useRead<Output>(
     scope,
-    path + (step == null ? "" : "?step=" + step),
+    path,
     job.status === "in_progress" ? 15000 : false,
     job.status,
   );
   const data = result.data;
-  const text = data?.logs ?? "";
-  const matches = useMemo(() => {
-    const word = query.trim().toLowerCase();
-    if (!word) return text;
-    return text
-      .split("\n")
-      .filter((line) => line.toLowerCase().includes(word))
-      .join("\n");
-  }, [query, text]);
-  function download() {
-    const url = URL.createObjectURL(
-      new Blob([text], { type: "text/plain;charset=utf-8" }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "job-" + job.id + (step ? "-step-" + step : "") + ".txt";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-  function choose(value: number | null) {
-    setStep(value);
-    setQuery("");
-  }
   return (
     <div className="output">
       {data && !result.isError && (
@@ -89,31 +66,110 @@ export function ActionOutput({
                 </small>
               </div>
               {data.steps.map((s) => (
-                <button
-                  key={s.number}
-                  aria-pressed={step === s.number}
-                  onClick={() => choose(step === s.number ? null : s.number)}
-                >
-                  <span>{s.name}</span>
-                  {s.started && s.completed ? (
-                    <code>{duration(s.completed - s.started)}</code>
-                  ) : null}
-                  <Badge status={status(s)} />
-                  <ChevronRight size={14} />
-                </button>
+                <div key={s.number}>
+                  <button
+                    className="step-toggle"
+                    aria-expanded={step === s.number}
+                    aria-controls={id + s.number}
+                    onClick={() => setStep(step === s.number ? null : s.number)}
+                  >
+                    <span>{s.name}</span>
+                    {s.started && s.completed ? (
+                      <code>{duration(s.completed - s.started)}</code>
+                    ) : null}
+                    <Badge status={status(s)} />
+                    <ChevronRight size={14} />
+                  </button>
+                  <div
+                    id={id + s.number}
+                    hidden={step !== s.number}
+                    className="step-output"
+                  >
+                    {step === s.number && (
+                      <StepLogs
+                        scope={scope}
+                        path={path}
+                        job={job}
+                        step={s.number}
+                        close={() => setStep(null)}
+                      />
+                    )}
+                  </div>
+                </div>
               ))}
             </div>
           )}
         </>
       )}
+      {(result.isError || !data?.steps?.some((s) => s.number === step)) && (
+        <Logs job={job} result={result} />
+      )}
+    </div>
+  );
+}
+
+function StepLogs({
+  scope,
+  path,
+  job,
+  step,
+  close,
+}: {
+  scope: Scope;
+  path: string;
+  job: ActionsJob;
+  step: number;
+  close: () => void;
+}) {
+  const result = useRead<Output>(
+    scope,
+    path + "?step=" + step,
+    job.status === "in_progress" ? 15000 : false,
+    job.status,
+  );
+  return <Logs job={job} step={step} result={result} close={close} />;
+}
+
+function Logs({
+  job,
+  step,
+  result,
+  close,
+}: {
+  job: ActionsJob;
+  step?: number;
+  result: ReturnType<typeof useRead<Output>>;
+  close?: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const data = result.data;
+  const text = data?.logs ?? "";
+  const matches = useMemo(() => {
+    const word = query.trim().toLowerCase();
+    if (!word) return text;
+    return text
+      .split("\n")
+      .filter((line) => line.toLowerCase().includes(word))
+      .join("\n");
+  }, [query, text]);
+  function download() {
+    const url = URL.createObjectURL(
+      new Blob([text], { type: "text/plain;charset=utf-8" }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "job-" + job.id + (step ? "-step-" + step : "") + ".txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return (
+    <div>
       <div className="log-header">
         <h3>
           <Terminal size={16} />
           {step ? "Step " + step + " logs" : "Job logs"}
         </h3>
-        {step !== null && (
-          <button onClick={() => choose(null)}>All logs</button>
-        )}
+        {close && <button onClick={close}>All logs</button>}
         <button
           title="Refresh logs"
           aria-label="Refresh logs"
@@ -125,10 +181,12 @@ export function ActionOutput({
       </div>
       {result.isError ? (
         <p role="alert">
-          Unable to load this job. Refresh or check access on GitHub.
+          Unable to load logs. Refresh or check access on GitHub.
         </p>
       ) : result.isPending ? (
-        <p role="status">Loading steps and logs…</p>
+        <p role="status">
+          {step ? "Loading step logs…" : "Loading steps and logs…"}
+        </p>
       ) : data?.log_state === "available" ? (
         <>
           <div className="output-tools">
