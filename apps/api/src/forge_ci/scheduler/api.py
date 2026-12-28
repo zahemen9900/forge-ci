@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from forge_contracts.jobs import Approval, Job, JobView, Registration, RunView, Trigger
 from sqlalchemy import Connection, text
 
+from forge_ci.actions import remote
 from forge_ci.github.auth import Actor, access, audit
 from forge_ci.github.settings import Project
 
@@ -178,14 +179,21 @@ def workers(request: Request, project_id: int) -> list[Row]:
             if cfg.scheduler
             else set()
         )
+        extra: set[str] = set()
         if cfg.actions:
-            ids |= {w.id for w in cfg.actions.workers}
+            extra = remote.names(db)
+            ids |= {w.id for w in cfg.actions.workers} | extra
         result = []
         for w in rows(db, "SELECT * FROM workers WHERE project IN (:p,0)", p=project_id):
             if w["id"] in ids:
                 info = Registration.model_validate_json(w.pop("info"))
                 result.append(
-                    dict(**w, **info.model_dump(), online=w["last_seen"] > time.time() - 30)
+                    dict(
+                        **w,
+                        **info.model_dump(),
+                        online=w["last_seen"] > time.time() - 30,
+                        remote=w["id"] in extra,
+                    )
                 )
         return result
 

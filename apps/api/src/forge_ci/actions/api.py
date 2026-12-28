@@ -14,7 +14,7 @@ from forge_ci.github.inbox import label, positive
 from forge_ci.scheduler.evidence import redact
 from forge_ci.scheduler.state import Row, one, rows, transaction
 
-from . import state
+from . import remote, state
 from .config import Actions, ActionsWorker
 from .provider import GitHubActions, when
 
@@ -30,7 +30,7 @@ def settings(req: Request) -> Actions:
     return cfg
 
 
-def identify(req: Request) -> ActionsWorker:
+def identify(req: Request, db: Connection) -> ActionsWorker:
     headers = req.headers.getlist("authorization")
     if len(headers) != 1 or not headers[0].startswith("Bearer ") or len(headers[0]) < 39:
         raise HTTPException(401)
@@ -38,13 +38,17 @@ def identify(req: Request) -> ActionsWorker:
     for w in settings(req).workers:
         if hmac.compare_digest(w.token_digest, digest):
             return w
+    if found := remote.find(db, digest):
+        return found
     raise HTTPException(401)
 
 
 @router.post(PREFIX + "/poll")
 def poll(request: Request, body: Registration) -> RunnerPoll:
-    w = identify(request)
     engine = request.app.state.engine
+    # Read only, so a wrong token never waits for or takes the write lock.
+    with engine.connect() as db:
+        w = identify(request, db)
     with transaction(engine) as db:
         # Project zero marks a worker shared by every repository.
         db.execute(
@@ -77,7 +81,7 @@ def poll(request: Request, body: Registration) -> RunnerPoll:
 
 
 def owned(req: Request, db: Connection, rid: str) -> Row:
-    w = identify(req)
+    w = identify(req, db)
     row = one(db, "SELECT * FROM runners WHERE id=:id AND worker=:w", id=rid, w=w.id)
     if row["ended"] is not None or row["expires"] <= time.time():
         raise HTTPException(409)

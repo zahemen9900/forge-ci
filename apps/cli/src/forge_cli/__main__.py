@@ -25,7 +25,7 @@ from typing import Any
 
 import httpx
 
-from . import host, ui, wizard
+from . import host, ui, wizard, workers
 from .github import Setup, exchange, sign_in
 from .ssh import INSTALLED, Disconnected, Failure, Server
 
@@ -205,8 +205,8 @@ def connect(args: argparse.Namespace) -> None:
         print("\nYour VPS is ready. Next, connect GitHub:\n  forge github")
 
 
-def deploy(server: Server, options: list[str]) -> bool:
-    """Install and remember the server. Return whether GitHub is already connected."""
+def send(server: Server, options: list[str]) -> None:
+    """Copy this version to a VPS and install it."""
     package = bundle()
     # The installer takes every package in this folder, so remove the one from the last version.
     unpack = (
@@ -215,7 +215,16 @@ def deploy(server: Server, options: list[str]) -> bool:
     )
     folder = server.run("sh", "-c", unpack, data=package).strip()
     install(server, folder + "/install.sh", options)
+
+
+def deploy(server: Server, options: list[str]) -> bool:
+    """Install and remember the server. Return whether GitHub is already connected."""
+    send(server, options)
     server.save()
+    if workers.load():
+        print(
+            "\nYour extra workers still run their old version. Upgrade them: forge workers upgrade"
+        )
     probe = "test -e /etc/forge-ci/github.env && echo yes || echo no"
     return server.sudo("sh", "-c", probe).strip() == "yes"
 
@@ -272,6 +281,7 @@ def home(args: argparse.Namespace) -> None:
         ("forge status", "Show services and recent messages"),
         ("forge github", "Connect an account or change repositories"),
         ("forge repos", "Refresh the enabled repositories"),
+        ("forge workers", "Add another VPS, so jobs run in parallel"),
         ("forge setup", "Upgrade, change the limits or use another VPS"),
         ("forge --help", "Everything else"),
     ):
@@ -504,8 +514,119 @@ def public_url(args: argparse.Namespace) -> None:
     print(f"GitHub sign-in is now available at {address}")
 
 
+def extra_workers(args: argparse.Namespace) -> None:
+    found = workers.listed(Server.load())
+    rows = [(workers.MAIN, "main VPS")]
+    for w in found:
+        state = "online" if w["online"] else "offline" if w["last_seen"] else "not connected yet"
+        rows.append((w["id"], state if w["mode"] == "active" else f"{state}, {w['mode']}"))
+    for name, state in rows:
+        print(f"  {ui.paint(name.ljust(16), ui.ACCENT)}  {state}")
+    print("\nEach one runs one job at a time.")
+    print("  forge workers add" + ("\n  forge workers remove NAME" if found else ""))
+
+
+def add_worker(args: argparse.Namespace) -> None:
+    require_build()
+    main = Server.load()
+    chosen = (
+        workers.plain(wizard.login(args.target), args.port, args.identity) if args.target else None
+    )
+    where = workers.place(args.address) if args.address else None
+    name = workers.name(args.name) if args.name else None
+    asking = sys.stdin.isatty() and not args.yes
+    if not asking and not (chosen and name and args.yes):
+        raise Failure("In a script, use: forge workers add me@my-vps --name NAME --yes")
+    known = {w["id"] for w in workers.listed(main)}
+    options = sizes(args)
+
+    def fits(values: list[str]) -> dict[str, str]:
+        return check(server, [*values, workers.ROLE])
+
+    if asking:
+        server = wizard.reach(chosen) if chosen else wizard.server()
+        if options:
+            fits(options)
+        else:
+            _, options = wizard.limits(fits)
+        name = name or ui.ask("Name for this worker", workers.name, workers.suggest(known))
+    else:
+        assert chosen  # nosec B101
+        server = chosen
+        fits(options)
+    assert name  # nosec B101
+    ui.title("Install")
+    ui.note(PLAN)
+    ui.note(
+        f"\nYour main VPS, {main.target}, then keeps an SSH connection to this one.\n"
+        "Its key cannot open a shell there."
+    )
+    if name in known:
+        ui.note(
+            f"\n{name} already exists. This replaces it, and a job it runs now will be stopped."
+        )
+    print()
+    confirm(f"Add {server.target} as {name}?", args.yes)
+    main.unlock()
+    server.unlock()
+    ui.note("Connecting the two servers…")
+    workers.link(main, server, name, where or workers.address(server))
+    # From here on, running this again or removing the worker needs the login.
+    workers.remember(name, server)
+    ui.good("Your main VPS can reach it")
+    send(server, [*options, workers.ROLE])
+    if not workers.online(main, name):
+        raise Failure(f"{name} is installed but does not answer yet. Check it with: forge workers")
+    ui.good(f"{name} is online and takes jobs from every enabled repository")
+
+
+def upgrade_workers(args: argparse.Namespace) -> None:
+    require_build()
+    main = Server.load()
+    saved = workers.load()
+    names = [args.name] if args.name else [w["id"] for w in workers.listed(main)]
+    if not names:
+        print("There are no extra workers.")
+        return
+    if missing := [n for n in names if n not in saved]:
+        raise Failure(f"This computer has no login for {', '.join(missing)}. Add it again here.")
+    confirm(f"Upgrade {', '.join(names)}? Jobs that are running there will be stopped.", args.yes)
+    for name in names:
+        ui.title(name)
+        send(saved[name], [workers.ROLE])
+        ui.good(f"{name} is up to date")
+
+
+def remove_worker(args: argparse.Namespace) -> None:
+    main = Server.load()
+    server = workers.load().get(args.name)
+    known = args.name in {w["id"] for w in workers.listed(main)}
+    if not known and not server:
+        raise Failure(f"There is no extra worker called {args.name}.")
+    confirm(f"Remove {args.name}? A job that it runs now will be stopped.", args.yes)
+    if known:
+        # First, so that it cannot take another job.
+        main.sudo("bash", INSTALLED, "admin", "worker-remove", args.name)
+        ui.good("It gets no more jobs")
+    if not server:
+        ui.note("This computer has no login for it, so Forge CI is still installed there.")
+        return
+    script = (REMOTE / "install.sh").read_bytes()
+    try:
+        server.sudo("bash", "-s", "--", "uninstall", "--purge", workers.ROLE, data=script)
+        server.run("rm", "-rf", "--", STAGE)
+    except Disconnected:
+        ui.note(f"Could not reach {server.target}, so Forge CI is still installed there.")
+        ui.note(f"If it still exists, run this again later: forge workers remove {args.name}")
+        return
+    workers.forget(args.name)
+    ui.good(f"Forge CI is removed from {server.target}")
+
+
 def uninstall(args: argparse.Namespace) -> None:
     server = Server.load()
+    if left := workers.load():
+        raise Failure(f"Remove the extra workers first: forge workers remove {next(iter(left))}")
     print(f"This removes Forge CI, its caches and its runner disk from {server.target}.")
     if args.purge:
         print("It also deletes run history and GitHub credentials.")
@@ -515,6 +636,16 @@ def uninstall(args: argparse.Namespace) -> None:
     extra = ["--purge"] if args.purge else []
     server.sudo("bash", "-s", "--", "uninstall", *extra, data=script, show=True)
     server.run("rm", "-rf", "--", STAGE)
+
+
+def login_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--port", type=int, help="SSH port")
+    p.add_argument("--identity", help="SSH private key file")
+    p.add_argument("--memory-mb", type=int, help="memory budget for CI")
+    p.add_argument("--cpus", type=int, help="processor budget for CI")
+    p.add_argument("--disk-gb", type=int, help="disk reserved for CI")
+    p.add_argument("--reserve-gb", type=int, help="disk that must stay free")
+    p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
 
 
 def main() -> None:
@@ -534,14 +665,25 @@ def main() -> None:
     ):
         p = commands.add_parser(name, help=text)
         p.add_argument("target", help="user@host or an SSH host alias")
-        p.add_argument("--port", type=int, help="SSH port")
-        p.add_argument("--identity", help="SSH private key file")
-        p.add_argument("--memory-mb", type=int, help="memory budget for CI")
-        p.add_argument("--cpus", type=int, help="processor budget for CI")
-        p.add_argument("--disk-gb", type=int, help="disk reserved for CI")
-        p.add_argument("--reserve-gb", type=int, help="disk that must stay free")
-        p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+        login_options(p)
         p.set_defaults(run=connect)
+    p = commands.add_parser("workers", help="Show, add or remove extra VPSes that run jobs")
+    p.set_defaults(run=extra_workers)
+    actions = p.add_subparsers(dest="action")
+    p = actions.add_parser("add", help="Add a VPS, so more jobs run at the same time")
+    p.add_argument("target", nargs="?", help="user@host or an SSH host alias")
+    p.add_argument("--name", help="name in the dashboard, such as vps-2")
+    p.add_argument("--address", help="host[:port] the main VPS uses, if yours does not work there")
+    login_options(p)
+    p.set_defaults(run=add_worker)
+    p = actions.add_parser("upgrade", help="Bring extra workers to the version of this command")
+    p.add_argument("name", nargs="?")
+    p.add_argument("--yes", action="store_true")
+    p.set_defaults(run=upgrade_workers)
+    p = actions.add_parser("remove", help="Remove an extra worker and uninstall it")
+    p.add_argument("name")
+    p.add_argument("--yes", action="store_true")
+    p.set_defaults(run=remove_worker)
     p = commands.add_parser("github", help="Pick GitHub accounts and choose repositories")
     p.add_argument("--name", help="name of your GitHub app")
     p.add_argument("--organization", help="for scripts: a private app for one organization")
