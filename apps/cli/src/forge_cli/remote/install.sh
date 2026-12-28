@@ -20,6 +20,8 @@ MOUNT='var-lib-forge\x2dci\x2dworker.mount'
 UV_VERSION=0.14.0
 UV_SHA256=5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
 DOCKER_KEY=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+JOB=forge-ci-install.service
+LOG=/var/log/forge-ci-install.log
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || pwd)
 
 say() { printf '\n==> %s\n' "$*"; }
@@ -459,6 +461,35 @@ admin() {
   esac
 }
 
+# Run the installer as its own service. A dropped connection then cannot stop it
+# halfway, and connecting again shows the same installation.
+detach() {
+  root
+  local lines=+1
+  if [ "$(systemctl show -P SubState "$JOB")" = running ]; then
+    echo "An installation is already running. Showing its progress."
+    lines=20
+  elif [ "${1:-}" = --attach ]; then
+    [ "$(systemctl show -P LoadState "$JOB")" != not-found ] ||
+      die "The VPS restarted during installation. Run forge connect again."
+    lines=5
+  else
+    systemctl stop "$JOB" 2>/dev/null || true
+    systemctl reset-failed "$JOB" 2>/dev/null || true
+    : >"$LOG"
+    # RemainAfterExit keeps the result readable for a later connection.
+    systemd-run -q --unit="$JOB" -p RemainAfterExit=yes -p StandardOutput="append:$LOG" \
+      -p StandardError="append:$LOG" /bin/bash "$HERE/install.sh" install "$@"
+  fi
+  tail -n "$lines" -f "$LOG" &
+  local viewer=$!
+  while [ "$(systemctl show -P SubState "$JOB")" = running ]; do sleep 1; done
+  sleep 1
+  kill "$viewer" 2>/dev/null || true
+  [ "$(systemctl show -P Result "$JOB")" = success ] ||
+    die "Installation stopped. The full log is in $LOG on the VPS."
+}
+
 root() { [ "$(id -u)" = 0 ] || die "Run this step with sudo."; }
 
 uninstall() {
@@ -491,6 +522,7 @@ uninstall() {
   if [ "${PURGE:-no}" = yes ]; then
     rm -rf -- /var/lib/forge-ci /etc/forge-ci
     userdel forge-ci 2>/dev/null || true
+    rm -f -- /var/log/forge-ci-install.log
     echo "Removed all history and credentials."
   else
     echo "Kept history and credentials. Use --purge to delete them."
@@ -501,6 +533,9 @@ action=${1:-check}
 shift || true
 if [ "$action" = admin ]; then
   admin "$@"
+  exit
+elif [ "$action" = detach ]; then
+  detach "$@"
   exit
 fi
 while (($#)); do

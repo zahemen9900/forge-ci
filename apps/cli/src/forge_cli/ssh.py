@@ -16,6 +16,10 @@ class Failure(Exception):
     """A message for the owner. No traceback is needed."""
 
 
+class Disconnected(Failure):
+    """The connection dropped or never opened. The VPS may still be working."""
+
+
 def config_path() -> Path:
     root = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(root) / "forge-ci" / "server.json"
@@ -69,7 +73,7 @@ class Server:
         if result.returncode:
             detail = (result.stderr or b"").decode(errors="replace").strip()
             if result.returncode == 255:
-                raise Failure(f"Could not connect over SSH. {detail}")
+                raise Disconnected(f"Could not connect over SSH. {detail}")
             raise Failure(detail or "The command on the VPS failed. See the output above.")
         return (result.stdout or b"").decode()
 
@@ -80,7 +84,7 @@ class Server:
                 [*self.ssh(), "test $(id -u) = 0 || sudo -n true"], capture_output=True, check=False
             )
             if probe.returncode == 255:
-                raise Failure("Could not connect over SSH. " + probe.stderr.decode().strip())
+                raise Disconnected("Could not connect over SSH. " + probe.stderr.decode().strip())
             if probe.returncode:
                 self.password = getpass.getpass(f"sudo password for {self.target}: ")
         if self.password is None:

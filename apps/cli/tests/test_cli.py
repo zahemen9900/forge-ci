@@ -12,7 +12,7 @@ from forge_ci.github.settings import GitHub
 from forge_cli import __main__ as cli
 from forge_cli import host
 from forge_cli.github import PERMISSIONS, Setup, exchange
-from forge_cli.ssh import Failure, Server
+from forge_cli.ssh import Disconnected, Failure, Server
 
 
 @pytest.fixture(autouse=True)
@@ -222,3 +222,24 @@ def test_firewall_never_matches_other_accounts():
     script = (cli.REMOTE / "install.sh").read_text()
     assert "meta skuid $RUN_UID jump jobs" in script
     assert "skuid !=" not in script
+
+
+def test_install_reattaches_after_a_lost_connection(monkeypatch, capsys):
+    calls = []
+
+    def sudo(self, *command, **_):
+        calls.append(command)
+        if len(calls) in (2, 3):
+            raise Disconnected("gone")
+        return ""
+
+    monkeypatch.setattr(Server, "sudo", sudo)
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+    cli.install(Server("me@vps"), "/x/install.sh", ["--cpus=1"])
+    # The first attempt may have started it, so later attempts must only watch.
+    assert calls[1:] == [
+        ("bash", "/x/install.sh", "detach", "--cpus=1"),
+        ("bash", "/x/install.sh", "detach", "--attach"),
+        ("bash", "/x/install.sh", "detach", "--attach"),
+    ]
+    assert "Reconnecting" in capsys.readouterr().out

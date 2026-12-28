@@ -19,7 +19,7 @@ import httpx
 
 from . import host
 from .github import Setup, exchange
-from .ssh import INSTALLED, Failure, Server
+from .ssh import INSTALLED, Disconnected, Failure, Server
 
 REMOTE = files("forge_cli") / "remote"
 STAGE = ".cache/forge-ci-install"
@@ -108,6 +108,20 @@ def bundle() -> bytes:
     return stream.getvalue()
 
 
+def install(server: Server, script: str, options: list[str]) -> None:
+    """Follow the installer. It runs as a service, so a lost connection cannot stop it."""
+    server.sudo("true")
+    for _ in range(20):
+        try:
+            server.sudo("bash", script, "detach", *options, show=True)
+            return
+        except Disconnected:
+            print("\nConnection lost. The VPS keeps installing. Reconnecting…", flush=True)
+            time.sleep(15)
+            options = ["--attach"]
+    raise Failure("The VPS stopped answering. Run forge connect again when it is back.")
+
+
 def connect(args: argparse.Namespace) -> None:
     server = Server(args.target, args.port, args.identity)
     options = sizes(args)
@@ -129,7 +143,7 @@ It will not restart other services or open any port.
     package = bundle()
     unpack = f"umask 077 && mkdir -p {STAGE} && tar -xzf - -C {STAGE} && cd {STAGE} && pwd"
     folder = server.run("sh", "-c", unpack, data=package).strip()
-    server.sudo("bash", folder + "/install.sh", "install", *options, show=True)
+    install(server, folder + "/install.sh", options)
     server.save()
     print("\nYour VPS is ready. Next, connect GitHub:\n  forge github")
 
