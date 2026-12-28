@@ -1,0 +1,164 @@
+"""Ask for everything `forge connect` needs, so nobody has to remember its options."""
+
+import argparse
+import re
+import shlex
+from collections.abc import Callable
+from pathlib import Path
+
+from . import ui
+from .ssh import Failure, Server
+
+
+def login(text: str) -> Server:
+    """Accept an address, an SSH host alias or a whole ssh command."""
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        raise Failure("The quotes in that command do not match.") from None
+    if words and words[0] == "ssh":
+        words = words[1:]
+    options: dict[str, str] = {}
+    places = []
+    while words:
+        word = words.pop(0)
+        if not word.startswith("-"):
+            places.append(word)
+            continue
+        flag, value = word[:2], word[2:]
+        if flag not in ("-i", "-p", "-l"):
+            raise Failure(f"Leave out {word}. Put it in ~/.ssh/config and use that host's name.")
+        if not value and not words:
+            raise Failure(f"{flag} needs a value.")
+        options[flag] = value or words.pop(0)
+    if len(places) != 1:
+        raise Failure("Use an address such as root@203.0.113.10, or your ssh command.")
+    target, port = places[0], options.get("-p")
+    if target.count(":") == 1 and not port:
+        target, port = target.split(":")
+    if "-l" in options and "@" not in target:
+        target = f"{options['-l']}@{target}"
+    if port is not None and not (port.isdecimal() and 0 < int(port) < 65536):
+        raise Failure("The port must be a number from 1 to 65535.")
+    identity = key_file(options["-i"]) if "-i" in options else None
+    return Server(target, int(port) if port else None, identity)
+
+
+def key_file(text: str) -> str:
+    path = Path(text).expanduser().absolute()
+    try:
+        with path.open("rb") as file:
+            private = b"PRIVATE KEY" in file.readline(200)
+    except OSError:
+        raise Failure(f"Could not read {path}.") from None
+    if not private:
+        raise Failure(f"{path} is not a private key.")
+    return str(path)
+
+
+def keys() -> list[str]:
+    found = []
+    folder = Path.home() / ".ssh"
+    for path in sorted(folder.iterdir()) if folder.is_dir() else []:
+        try:
+            found.append(key_file(str(path)))
+        except Failure:
+            continue
+    return found
+
+
+def server(saved: Server | None = None) -> Server:
+    """Return a server that accepted a connection."""
+    ui.title("Your VPS")
+    ui.note(
+        "Paste its address or the command you log in with, for example\n"
+        "root@203.0.113.10  or  ssh -i ~/.ssh/my_key me@my-vps"
+    )
+    print()
+    chosen = ui.ask("How do you log in?", login, saved.target if saved else "")
+    if saved and chosen == Server(saved.target):
+        chosen = saved
+    refused: set[str] = set()
+    while True:
+        ui.note("Connecting…")
+        problem = chosen.reach()
+        if not problem:
+            ui.good(f"Connected to {chosen.target}")
+            return chosen
+        if "Permission denied" not in problem and "authentication failures" not in problem:
+            ui.bad(problem)
+            chosen, refused = ui.ask("How do you log in?", login), set()
+            continue
+        if chosen.identity:
+            refused.add(chosen.identity)
+            ui.bad(f"{chosen.target} did not accept {Path(chosen.identity).name}.")
+        else:
+            ui.bad(f"{chosen.target} did not accept your usual SSH keys.")
+            ui.note(
+                "Pick the key you use for it. If it has none yet, add one from another\n"
+                f"terminal first: ssh-copy-id {chosen.target}"
+            )
+        print()
+        found = [key for key in keys() if key not in refused]
+        names = [Path(key).name for key in found]
+        pick = ui.choose("Which key?", [*names, "Another file", "Change the address"])
+        if pick < len(found):
+            chosen.identity = found[pick]
+        elif pick == len(found):
+            chosen.identity = ui.ask("Path to the private key", key_file)
+        else:
+            chosen, refused = ui.ask("How do you log in?", login, chosen.target), set()
+
+
+def number(low: int) -> Callable[[str], int]:
+    def parse(text: str) -> int:
+        if not text.isdecimal() or int(text) < low:
+            raise Failure(f"Type a whole number, {low} or more.")
+        return int(text)
+
+    return parse
+
+
+def limits(check: Callable[[list[str]], dict[str, str]]) -> tuple[dict[str, str], list[str]]:
+    """Show what CI may use and let the owner change it. The server checks every answer."""
+    ui.title("What CI may use")
+    options: list[str] = []
+    found = check(options)
+    while not ui.yes("Use these limits?"):
+        cpus = ui.ask("Processor cores", number(1), found["budget_cpus"])
+        memory = ui.ask("Memory in MiB", number(256), found["budget_memory_mb"])
+        disk = ui.ask("Disk for CI in GiB", number(1), found["budget_disk_gb"])
+        free = ui.ask(
+            "Pause CI when less than this many GiB of disk is free",
+            number(1),
+            str(-(-int(found["disk_reserve_mb"]) // 1024)),
+        )
+        changed = [
+            f"--cpus={cpus}",
+            f"--memory-mb={memory}",
+            f"--disk-gb={disk}",
+            f"--reserve-mb={free * 1024}",
+        ]
+        try:
+            found = check(changed)
+            options = changed
+        except Failure as exc:
+            ui.bad(str(exc))
+            ui.note("Your last working limits are kept.")
+            found = check(options)
+    return found, options
+
+
+def owner(name: str) -> argparse.Namespace:
+    """Answers for `forge github`."""
+    answers = argparse.Namespace(name=name, organization=None, admin=None, public_url=None)
+    if ui.choose("Who owns the repositories?", ["My own GitHub account", "An organization"]):
+        answers.organization = ui.ask("Organization name", account)
+        answers.admin = ui.ask("Your own GitHub username, to manage Forge", account)
+    return answers
+
+
+def account(text: str) -> str:
+    if not re.fullmatch("[A-Za-z0-9-]{1,64}", text):
+        raise Failure("That is not a GitHub name.")
+    return text
