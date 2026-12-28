@@ -4,7 +4,7 @@ Pushing a version tag tests that commit, publishes the package to PyPI and creat
 
 ## Once, before the first release
 
-1. On GitHub, open the repository's **Settings → Environments** and create `pypi`. Add yourself as a required reviewer, so every release waits for your approval, and allow only tags that match `v*`.
+1. On GitHub, open the repository's **Settings → Environments** and create `pypi`. Under **Deployment branches and tags**, allow only tags that match `v*`. To confirm each release by hand, also add yourself as a required reviewer.
 2. On [PyPI](https://pypi.org/manage/account/publishing/), sign in and add a pending publisher for GitHub with these values. No password or token is stored.
 
    | Field | Value |
@@ -20,17 +20,15 @@ PyPI does not reserve the name until the first release, so publish soon after th
 ## Every release
 
 1. Change `version` in `pyproject.toml`, run `uv lock` and merge both files into `main`.
-2. Tag that commit and push the tag.
+2. Tag that commit and push the tag. This publishes the version as soon as the checks pass, with no further question.
 
    ```sh
    git fetch origin
-   git tag v0.1.0 origin/main
-   git push origin v0.1.0
+   git tag v1.2.3 origin/main
+   git push origin v1.2.3
    ```
 
-3. Approve the `pypi` step in the run on GitHub.
-
-The release stops before publishing if the tag differs from the version, the commit is not on `main` or a check fails.
+The release stops before publishing if the tag differs from the version, the commit is not on `main` or a check fails. To stop it yourself, cancel the run on GitHub before the checks finish.
 
 ## Try the package first
 
