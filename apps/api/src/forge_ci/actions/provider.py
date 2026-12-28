@@ -66,6 +66,8 @@ class GitHubActions:
         repo = self.get(p, "")
         if positive(repo["id"]) != p.id or repo["full_name"] != p.name:
             raise SyncFailure("access_denied")
+        if p.account and positive(repo["owner"]["id"]) != p.account:
+            raise SyncFailure("access_denied")
         return repo["private"] is True
 
     def open_jobs(self, p: Project) -> list[dict[str, Any]]:

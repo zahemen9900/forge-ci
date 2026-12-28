@@ -137,15 +137,27 @@ def test_admin_enables_only_private_repositories(monkeypatch, tmp_path):
     raw = app(None) | {"admin": {"id": 7, "login": "sam"}}
     assert admin.configure(raw, tmp_path) == "https://github.com/apps/forge-x/installations/new"
     monkeypatch.setattr(admin, "app_jwt", lambda _: "signed")
+    sam = {"id": 7, "login": "sam", "type": "User"}
     repos = [
-        dict(id=1, full_name="sam/private", private=True),
-        dict(id=2, full_name="sam/public", private=False),
+        dict(id=1, full_name="sam/private", private=True, owner=sam),
+        dict(id=2, full_name="sam/public", private=False, owner=sam),
     ]
 
     def github(request):
         path = request.url.path
+        if path == "/app":
+            return httpx.Response(200, json={"id": 5, "owner": sam})
         if path == "/app/installations":
-            return httpx.Response(200, json=[{"id": 3}, {"id": 4, "suspended_at": "2026-01-01"}])
+            stranger = {"id": 66, "login": "stranger", "type": "Organization"}
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": 3, "account": sam},
+                    {"id": 4, "account": sam, "suspended_at": "2026-01-01"},
+                    # Possible only if someone makes this private app public on GitHub.
+                    {"id": 6, "account": stranger},
+                ],
+            )
         if path == "/app/installations/3/access_tokens":
             return httpx.Response(201, json={"token": "short"})
         assert path == "/installation/repositories"
@@ -309,14 +321,17 @@ def test_connecting_organization_preserves_personal_repos(tmp_path, monkeypatch)
 
     def remote(req):
         number = int(req.headers["authorization"].split()[1])
+        owner = {"id": number + 100}
+        if req.url.path == "/app":
+            return httpx.Response(200, json={"id": number, "owner": owner})
         if req.url.path == "/app/installations":
-            return httpx.Response(200, json=[{"id": number * 10}])
+            return httpx.Response(200, json=[{"id": number * 10, "account": owner}])
         if req.url.path.endswith("/access_tokens"):
             assert req.url.path == f"/app/installations/{number * 10}/access_tokens"
             return httpx.Response(201, json={"token": str(number)})
         name = "sam/api" if number == 5 else "team/web"
         return httpx.Response(
-            200, json={"repositories": [dict(id=number, private=True, full_name=name)]}
+            200, json={"repositories": [dict(id=number, private=True, full_name=name, owner=owner)]}
         )
 
     with httpx.Client(transport=httpx.MockTransport(remote)) as http:

@@ -17,12 +17,13 @@ from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
 from . import host, ui, wizard
-from .github import Setup, exchange
+from .github import Setup, exchange, sign_in
 from .ssh import INSTALLED, Disconnected, Failure, Server
 
 INSTALL_URL = re.compile(r"https://github[.]com/apps/[A-Za-z0-9_-]+/installations/new")
@@ -213,12 +214,12 @@ def setup(args: argparse.Namespace) -> None:
     ui.title("GitHub")
     if not connected:
         ui.note(
-            "Approve one private GitHub App per personal account or organization in your browser."
+            "Pick your personal account or an organization on GitHub's own page. Add more any time."
         )
         if not ui.yes("Connect GitHub now?"):
             ui.note("Run this when you are ready: forge github")
             return
-    if not connected or ui.yes("Add personal or organization repositories?", default=False):
+    if not connected or ui.yes("Connect another account or change repositories?", default=False):
         github(argparse.Namespace(name=None, organization=None, admin=None, public_url=None))
     ui.title("Dashboard")
     if ui.yes("Open it now?"):
@@ -239,7 +240,7 @@ def home(args: argparse.Namespace) -> None:
     for command, text in (
         ("forge open", "Open the dashboard"),
         ("forge status", "Show services and recent messages"),
-        ("forge github", "Add personal or organization repositories"),
+        ("forge github", "Connect an account or change repositories"),
         ("forge repos", "Refresh the enabled repositories"),
         ("forge setup", "Upgrade, change the limits or use another VPS"),
         ("forge --help", "Everything else"),
@@ -277,59 +278,129 @@ def github(args: argparse.Namespace) -> None:
         raise Failure(
             "Could not read GitHub connections. Check SSH and run forge setup to upgrade."
         ) from exc
-    interactive = sys.stdin.isatty()
-    if args.organization:
-        targets: list[str | None] = [wizard.account(args.organization)]
-    elif interactive and not (args.name or args.admin or public):
-        targets = wizard.owners()
-    else:
-        targets = [None]
-    existing = {a["account"].lower(): a["url"] for a in saved["apps"] if a["account"]}
-    admin = saved.get("owner") or args.admin
+    # An older VPS would use every installation of an app that anyone can install.
+    if not saved.get("approvals"):
+        raise Failure("Forge CI on your VPS is older than this command. Run: forge setup")
     if saved["apps"] and public:
         raise Failure("Use forge public-url to change the dashboard address for your existing app.")
-    for index, org in enumerate(targets):
-        ui.title("GitHub · " + (org or "Personal account"))
-        target = (org or admin or "").lower()
-        link = existing.get(target)
-        if not link:
-            if org and not admin:
-                if not interactive:
-                    raise Failure("Use --admin with your personal GitHub username.")
-                admin = ui.ask("Your own GitHub username, to manage Forge", wizard.account)
-            setup = Setup(
-                args.name or "Forge CI " + host.suffix(), public if not index else None, org
-            )
-            try:
-                browse(setup.url)
-                code = setup.wait()
-            finally:
-                setup.server_close()
-            with httpx.Client(
-                timeout=30, headers={"Accept": "application/vnd.github+json"}
-            ) as http:
-                app = exchange(http, code, admin if org else args.admin)
-            if org and app["account"].lower() != org.lower():
-                raise Failure("GitHub returned a different organization. Nothing was changed.")
-            link = server.sudo(
-                "bash", INSTALLED, "admin", "add-github", data=json.dumps(app).encode()
-            ).strip()
-            admin = app["admin"]["login"]
-            if public and not index:
-                server.sudo("bash", INSTALLED, "admin", "public-url", public)
-        if not INSTALL_URL.fullmatch(link):
-            raise Failure("The VPS returned an unexpected installation link.")
-        ui.note("Select the private repositories this account should share with Forge.")
-        browse(link)
-        if not interactive:
-            print("Then run: forge repos")
+    if sys.stdin.isatty() and not (args.organization or args.admin):
+        pick(server, saved, args.name, public)
+    else:
+        private_app(server, saved, args, public)
+
+
+def create(
+    server: Server,
+    setup: Setup,
+    admin: str | None,
+    public: str | None,
+    org: str | None = None,
+    shared: bool = False,
+) -> dict[str, Any]:
+    """Create an app in the browser and hand its key to the VPS."""
+    try:
+        browse(setup.url)
+        code = setup.wait()
+    finally:
+        setup.server_close()
+    with httpx.Client(timeout=30, headers={"Accept": "application/vnd.github+json"}) as http:
+        app = exchange(http, code, admin)
+    if org and app["account"].lower() != org.lower():
+        raise Failure("GitHub returned a different organization. Nothing was changed.")
+    if shared:
+        app["shared"] = True
+    data = json.dumps(app).encode()
+    app["url"] = server.sudo("bash", INSTALLED, "admin", "add-github", data=data).strip()
+    if public:
+        server.sudo("bash", INSTALLED, "admin", "public-url", public)
+    return app
+
+
+def install_page(link: str) -> None:
+    if not INSTALL_URL.fullmatch(link):
+        raise Failure("The VPS returned an unexpected installation link.")
+    browse(link)
+
+
+def pick(server: Server, saved: dict[str, Any], name: str | None, public: str | None) -> None:
+    """Let GitHub list the accounts, so nobody types a name."""
+    ui.title("GitHub")
+    own = [a for a in saved["apps"] if "approved" not in a]
+    change = wizard.separate([a["account"] for a in own])
+    if change is not None:
+        install_page(own[change]["url"])
+        input("  Press Enter after saving your choice on GitHub. ")
+        summary(refresh(server))
+        return
+    app = next((a for a in saved["apps"] if "approved" in a), None)
+    if not app:
+        ui.note("First, create the app that Forge uses for all your accounts. You do this once.")
+        setup = Setup(name or "Forge CI " + host.suffix(), public, None, shared=True)
+        app = create(server, setup, None, public, shared=True)
+    owner = saved.get("owner") or app["admin"]["login"]
+    while True:
+        ui.note("Pick an account on GitHub, then select the private repositories to share.")
+        install_page(app["url"])
+        input("  Press Enter after installing or saving on GitHub. ")
+        summary(approve(server, app["client_id"], owner))
+        if not ui.yes("Connect another account?", default=False):
             return
-        input("Press Enter after selecting repositories on GitHub. ")
-        found = refresh(server)
-        if index + 1 < len(targets):
-            ui.good("Selection refreshed. Continue with the next account.")
-        elif not show(found):
-            print("No private repositories selected yet. After approval, run forge repos.")
+
+
+def approve(server: Server, client_id: str, owner: str) -> list[dict[str, object]]:
+    ui.note("GitHub now confirms that it is you, because other people can install this app too.")
+    login = sign_in(client_id, owner)
+    try:
+        browse(login.url)
+        proof = json.dumps(login.proof()).encode()
+    finally:
+        login.server_close()
+    found = json.loads(server.sudo("bash", INSTALLED, "admin", "installations", data=proof))
+    chosen = wizard.approve(found)
+    if not chosen:
+        return refresh(server)
+    data = json.dumps(chosen).encode()
+    result: list[dict[str, object]] = json.loads(
+        server.sudo("bash", INSTALLED, "admin", "approve", data=data)
+    )
+    return result
+
+
+def summary(found: list[dict[str, object]]) -> None:
+    if not show(found):
+        print("No private repositories selected yet. After approval, run forge repos.")
+
+
+def private_app(
+    server: Server, saved: dict[str, Any], args: argparse.Namespace, public: str | None
+) -> None:
+    """For scripts: one private app for one named owner."""
+    interactive = sys.stdin.isatty()
+    org = wizard.account(args.organization) if args.organization else None
+    admin = saved.get("owner") or args.admin
+    ui.title("GitHub · " + (org or "Personal account"))
+    existing = {
+        name.lower(): a["url"]
+        for a in saved["apps"]
+        for name in a.get("approved", [a["account"]])
+        if name
+    }
+    link = existing.get((org or admin or "").lower())
+    if not link:
+        if org and not admin:
+            if not interactive:
+                raise Failure("Use --admin with your personal GitHub username.")
+            admin = ui.ask("Your own GitHub username, to manage Forge", wizard.account)
+        setup = Setup(args.name or "Forge CI " + host.suffix(), public, org)
+        app = create(server, setup, admin if org else args.admin, public, org)
+        link = app["url"]
+    ui.note("Select the private repositories this account should share with Forge.")
+    install_page(link)
+    if not interactive:
+        print("Then run: forge repos")
+        return
+    input("Press Enter after selecting repositories on GitHub. ")
+    summary(refresh(server))
 
 
 def repos(args: argparse.Namespace) -> None:
@@ -430,9 +501,9 @@ def main() -> None:
         p.add_argument("--reserve-gb", type=int, help="disk that must stay free")
         p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
         p.set_defaults(run=connect)
-    p = commands.add_parser("github", help="Connect GitHub and choose repositories")
+    p = commands.add_parser("github", help="Pick GitHub accounts and choose repositories")
     p.add_argument("--name", help="name of your GitHub app")
-    p.add_argument("--organization", help="create the app in an organization")
+    p.add_argument("--organization", help="for scripts: a private app for one organization")
     p.add_argument("--admin", help="GitHub login that manages Forge CI")
     p.add_argument("--public-url", help="address of a hosted dashboard, if you have one")
     p.set_defaults(run=github)

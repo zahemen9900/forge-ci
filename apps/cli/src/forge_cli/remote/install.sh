@@ -537,10 +537,10 @@ admin() {
       (cd "$DATA" && runuser -u "$API_USER" -- env FORGE_CI_DATABASE_PATH="$DATA/forge-ci.db" \
         "$python" -m forge_ci.admin login-link)
       ;;
-    accounts)
-      (cd "$ETC" && "$python" -m forge_ci.admin accounts)
+    accounts | installations)
+      (cd "$ETC" && "$python" -m forge_ci.admin "$1")
       ;;
-    github | add-github | repositories | public-url)
+    github | add-github | approve | repositories | public-url)
       (cd "$ETC" && flock .github.lock "$python" -m forge_ci.admin "$@")
       systemctl restart forge-ci-api.service
       ;;

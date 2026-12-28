@@ -27,6 +27,7 @@ class FakeGitHub:
         self.busy = False
         self.fail = 0
         self.fork = False
+        self.owner = 77
         self.requests = []
 
     def add(self, number, labels=("self-hosted", "forge"), status="queued", **changes):
@@ -67,11 +68,11 @@ class FakeGitHub:
             return httpx.Response(self.fail)
         path = path.removeprefix("/repos/acme/one")
         if path == "":
-            if req.headers.get("if-none-match") == str(self.private):
+            tag = f"{self.private}-{self.owner}"
+            if req.headers.get("if-none-match") == tag:
                 return httpx.Response(304)
-            return httpx.Response(
-                200, json=dict(REPO, private=self.private), headers={"ETag": str(self.private)}
-            )
+            body = dict(REPO, private=self.private, owner={"id": self.owner})
+            return httpx.Response(200, json=body, headers={"ETag": tag})
         if path == "/actions/runs":
             jobs = [j for j in self.jobs.values() if j["status"] == req.url.params["status"]]
             head = {"id": 99 if self.fork else 11}
@@ -425,3 +426,21 @@ def test_unsafe_download_is_never_followed(forge):
         result = forge.get(PROJECT + "/actions/1?step=1")
         assert result.json()["log_state"] == "unavailable"
         assert "secret" not in result.text
+
+
+def test_a_repository_that_changed_owner_gets_no_runner(forge):
+    """The account is checked again before each job, not only when it is enabled."""
+    project = forge.app.state.settings.github.projects[0]
+    forge.fake.add(1)
+    poll(forge)
+    project.account = 77
+    forge.fake.owner = 66
+    assert grant(forge) is None
+    assert not forge.fake.runners
+    assert poll(forge)[11] == "access_denied"
+    forge.fake.owner = 77
+    # A repository needs a poll that is newer than its last runner.
+    with forge.app.state.engine.begin() as db:
+        db.execute(text("UPDATE runners SET ended=ended-5"))
+    poll(forge)
+    assert grant(forge)

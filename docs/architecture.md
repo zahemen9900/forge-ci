@@ -30,4 +30,4 @@ SQLite in WAL mode holds state. Use one API process per database. Migrations are
 
 ## GitHub
 
-The App's private key stays with the API account. Tokens are short-lived and limited to one repository. Pull requests are read by polling. Signed webhooks are supported but optional. See the [GitHub guide](github-app.md).
+The App's private key stays with the API account. An app that any account can install carries a list of approved accounts, and the API refuses to load a repository outside it. Tokens are short-lived and limited to one repository. Pull requests are read by polling. Signed webhooks are supported but optional. See the [GitHub guide](github-app.md).
