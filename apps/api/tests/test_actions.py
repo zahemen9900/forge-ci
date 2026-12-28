@@ -157,6 +157,24 @@ def test_quiet_repositories_are_read_less_often(forge):
     assert cycle()[0] == {11}
 
 
+def test_repositories_with_jobs_are_listed_first(forge):
+    """The dashboard opens the first one, which should not be an empty page."""
+    github = forge.app.state.settings.github
+    github.projects = github.projects[::-1]
+    github.projects[0].members = github.projects[1].members
+    link = login_link(forge.app.state.engine, github)
+    with TestClient(forge.app, base_url="http://127.0.0.1:8421") as local:
+        local.get(link)
+
+        def listed():
+            return [p["id"] for p in local.get("/api/v1/projects").json()]
+
+        assert listed() == [12, 11]
+        forge.fake.add(1)
+        poll(forge)
+        assert listed() == [11, 12]
+
+
 def test_one_job_from_queue_to_result(forge):
     forge.fake.add(2)
     forge.fake.add(1)

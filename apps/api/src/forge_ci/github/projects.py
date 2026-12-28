@@ -46,7 +46,10 @@ def info(db: Connection, p: Project, role: Role) -> ProjectInfo:
 def projects(request: Request) -> list[ProjectInfo]:
     with request.app.state.engine.connect() as db:
         who = actor(request, db)
-        return [info(db, p, role) for p in config(request).projects if (role := who.role(p))]
+        # The dashboard opens the first one. Sorting by time would move it while someone reads.
+        used = set(db.execute(text("SELECT DISTINCT project FROM actions_jobs")).scalars())
+        listed = sorted(config(request).projects, key=lambda p: p.id not in used)
+        return [info(db, p, role) for p in listed if (role := who.role(p))]
 
 
 @router.get("/{project_id}")
