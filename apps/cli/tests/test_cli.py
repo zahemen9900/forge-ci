@@ -392,6 +392,17 @@ def test_the_runner_disk_really_holds_its_space(tmp_path):
     assert old.read_bytes()[:4] == b"kept"
 
 
+def test_installer_tuning_and_prebaked_runner_dockerfile():
+    script = (cli.REMOTE / "install.sh").read_text()
+    assert "CPUWeight=10" in script and "IOWeight=10" in script
+    assert "Options=loop,nodev,nosuid,noatime,commit=60" in script
+    dockerfile = (cli.REMOTE / "Dockerfile").read_text()
+    assert "ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache" in dockerfile
+    assert "for major in 22 24;" in dockerfile
+    assert "SHASUMS256.txt" in dockerfile and "sha256sum -c --quiet" in dockerfile
+    assert "x64.complete" in dockerfile and "UV_SHA256=" in dockerfile
+
+
 def test_upgrading_starts_from_the_limits_in_use(tmp_path):
     script = str(cli.REMOTE / "install.sh")
     functions = subprocess.run(
@@ -429,8 +440,16 @@ echo "$CPU $MEMORY $STORE_GB $RESERVE"
     # New answers win, except for the disk, which keeps its first size.
     given = facts(CPU="2", MEMORY="1200", STORE_GB="40", RESERVE="6000")
     assert given == ["2", "1200", "23", "6000"]
+    # Every limit that setup accepts is kept: all cores but one, and 70% of memory.
+    assert facts(cpus=4)[0] == "3"
+    ram = int(re.search(r"MemTotal: +(\d+)", Path("/proc/meminfo").read_text())[1]) // 1024
+    most = ram * 70 // 100
+    (tmp_path / "forgeci.slice").write_text(f"CPUQuota=700%\nMemoryMax={most}M\n")
+    assert facts()[:2] == ["7", str(most)]
     # A VPS that became smaller gets limits that fit it again.
     assert facts(cpus=4)[0] == "2"
+    (tmp_path / "forgeci.slice").write_text(f"MemoryMax={most + 1}M\n")
+    assert facts()[1] == suggested[1]
     (tmp_path / "forgeci.slice").write_text("MemoryMax=99999999M\n")
     assert facts()[:2] == suggested[:2]
 

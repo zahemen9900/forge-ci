@@ -50,19 +50,22 @@ facts() {
   read -r DISK FREE < <(df -Pm /var/lib | awk 'NR==2{print $2, $4}')
   INSTALLED=no
   [ ! -e "$IMAGE" ] || INSTALLED=yes
+  # Match the worker, which leaves at least one core and 30% of RAM for the host.
+  MAX_CPU=$((CPUS > 1 ? CPUS - 1 : 1))
+  MAX_MEMORY=$((RAM * 70 / 100))
   if [ "$INSTALLED" = yes ]; then
     # Keep the limits in use, unless this server became too small for them.
     local cpu memory
     cpu=$(saved CPUQuota "$UNITS/forgeci.slice")
     memory=$(saved MemoryMax "$UNITS/forgeci.slice")
     cpu=$((${cpu:-0} / 100))
-    if ((cpu == 1 || (cpu > 1 && cpu <= CPUS / 2))); then CPU=${CPU:-$cpu}; fi
-    if ((${memory:-0} >= 900 && memory <= RAM / 2)); then MEMORY=${MEMORY:-$memory}; fi
+    if ((cpu >= 1 && cpu <= MAX_CPU)); then CPU=${CPU:-$cpu}; fi
+    if ((${memory:-0} >= 900 && memory <= MAX_MEMORY)); then MEMORY=${MEMORY:-$memory}; fi
     RESERVE=${RESERVE:-$(saved FORGE_WORKER_DISK_RESERVE_MB "$ETC/worker.env")}
     # The runner disk keeps its first size.
     STORE_GB=$(($(stat -c %s "$IMAGE") / 1073741824))
   fi
-  MEMORY=${MEMORY:-$(clamp $((RAM / 3)) 1024 8192)}
+  MEMORY=${MEMORY:-$(clamp $((RAM / 3)) 1024 12288)}
   CPU=${CPU:-$(clamp $((CPUS / 2)) 1 64)}
   STORE_GB=${STORE_GB:-$(clamp $((FREE / 5120)) 12 60)}
   RESERVE=${RESERVE:-$(clamp $((DISK / 10)) 5120 51200)}
@@ -78,9 +81,8 @@ problems() {
   [ -d /run/systemd/system ] || echo "systemd is required."
   ((CPUS >= 2)) || echo "At least 2 CPU cores are required."
   ((RAM >= 1900)) || echo "At least 2 GiB of RAM is required."
-  # Match the worker, which refuses a budget above half the host.
-  ((MEMORY >= 900 && MEMORY <= RAM / 2)) || echo "The memory budget must be 900 to $((RAM / 2)) MiB."
-  ((CPU >= 1 && (CPU <= CPUS / 2 || CPU == 1))) || echo "The CPU budget must be 1 to $((CPUS / 2)) cores."
+  ((MEMORY >= 900 && MEMORY <= MAX_MEMORY)) || echo "The memory budget must be 900 to $MAX_MEMORY MiB."
+  ((CPU >= 1 && CPU <= MAX_CPU)) || echo "The CPU budget must be 1 to $MAX_CPU cores."
   ((STORE_GB >= 12)) || echo "The runner disk must be at least 12 GiB."
   if [ "$INSTALLED" = no ]; then
     ((FREE - STORE_GB * 1024 >= RESERVE)) ||
@@ -210,7 +212,7 @@ Description=Forge CI runner disk
 What=$IMAGE
 Where=$STORE
 Type=ext4
-Options=loop,nodev,nosuid,noatime
+Options=loop,nodev,nosuid,noatime,commit=60
 [Install]
 WantedBy=multi-user.target
 UNIT
@@ -230,8 +232,8 @@ limits() {
 Description=Forge CI resource budget
 [Slice]
 CPUQuota=$((CPU * 100))%
-CPUWeight=20
-IOWeight=20
+CPUWeight=10
+IOWeight=10
 MemoryHigh=$((MEMORY * 95 / 100))M
 MemoryMax=${MEMORY}M
 MemorySwapMax=0
@@ -356,7 +358,7 @@ UNIT
   # Restart to apply changes from a newer version.
   systemctl stop forge-ci-worker.service 2>/dev/null || true
   as_runner systemctl --user restart docker.service
-  as_runner docker info --format 'Docker {{.ServerVersion}}, cgroups by {{.CgroupDriver}}, data in {{.DockerRootDir}}'
+  as_runner docker info --format 'Docker {{.ServerVersion}}, storage {{.Driver}}, cgroups by {{.CgroupDriver}}, data in {{.DockerRootDir}}'
 }
 
 application() {

@@ -25,6 +25,7 @@ class ProjectInfo(BaseModel):
     name: str
     role: Role
     active: bool
+    has_runs: bool
     synced: int | None
     sync_status: str | None
     failure: str | None

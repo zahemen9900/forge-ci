@@ -52,9 +52,10 @@ def meminfo(name: str) -> int:
 
 
 def aggregate(group: Path, cpu: float | None = None, memory: int | None = None) -> None:
-    """The whole CI tree may use at most half of this host, without swap."""
-    cpu = cpu or max(1.0, (os.cpu_count() or 1) / 2)
-    memory = memory or meminfo("MemTotal") // 2 + 1
+    """The whole CI tree leaves at least one core and 30% of RAM for the host, with no swap."""
+    host_cpus = os.cpu_count() or 1
+    cpu = cpu or max(1.0, float(host_cpus - 1))
+    memory = memory or (meminfo("MemTotal") * 70 // 100) + 1
     verify_budget(group, cpu, memory)
     require(0 < int(read(group / "memory.high")) <= int(read(group / "memory.max")))
     require(0 < int(read(group / "cpu.weight")) < 100)
@@ -67,7 +68,9 @@ def aggregate(group: Path, cpu: float | None = None, memory: int | None = None) 
 def budget(group: Path = SLICE) -> tuple[float, int]:
     """CPU and memory for one runner. Leave room for the daemon and worker."""
     quota, period = map(int, read(group / "cpu.max").split())
-    return round(quota / period, 2), int(read(group / "memory.max")) * 85 // 100 // MB
+    slice_mb = int(read(group / "memory.max")) // MB
+    reserve = min(512, max(128, slice_mb * 15 // 100))
+    return round(quota / period, 2), max(256, slice_mb - reserve)
 
 
 def verify_daemon(endpoint: Path) -> None:

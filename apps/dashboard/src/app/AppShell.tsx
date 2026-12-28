@@ -1,6 +1,6 @@
 import { useSession, useProjects, api } from "../api/github";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { NavLink, Outlet, useSearchParams } from "react-router-dom";
+import { Link, NavLink, Outlet, useSearchParams } from "react-router-dom";
 import {
   ArrowUpRight,
   LayoutGrid,
@@ -13,6 +13,7 @@ import {
   Box,
   ChevronsUpDown,
   LogOut,
+  Play,
 } from "lucide-react";
 import { Terrain } from "../components/Terrain";
 import { HealthCard } from "../features/health/HealthCard";
@@ -50,6 +51,8 @@ export function AppShell() {
     projects.isSuccess && user && !session.isError ? projects.data : [];
   const id = params.get("project");
   const project = id ? repos.find((p) => String(p.id) === id) : repos[0];
+  // The open repository stays listed, so the menu never shows a wrong name.
+  const listed = repos.filter((p) => p.has_runs || p === project);
   const search = project ? "?project=" + project.id : "";
   if (locked) {
     return (
@@ -123,7 +126,7 @@ export function AppShell() {
                   Choose repository
                 </option>
               )}
-              {repos.map((p) => (
+              {listed.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
@@ -155,6 +158,16 @@ export function AppShell() {
               "Workspace"
             )}
           </div>
+          {repos.length > 0 && (
+            <Link
+              className="run-new"
+              to={{ pathname: "/new", search }}
+              aria-label="Run CI on a new project"
+            >
+              <Play size={15} />
+              <span>Run CI on a new project</span>
+            </Link>
+          )}
           <button
             className="theme"
             onClick={toggle}

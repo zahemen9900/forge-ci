@@ -1,6 +1,10 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Terminal, Sun, Moon, Copy, Check } from "lucide-react";
 import { useTheme } from "../../app/theme";
+import { useProjects, useSession } from "../../api/github";
+import { Loading } from "../../components/Loading";
+import { RepoList } from "../../components/RepoList";
 const commands = [
   ["forge github", "Connect an account or change repositories"],
   ["forge repos", "Refresh the repositories you enabled on GitHub"],
@@ -29,6 +33,45 @@ function CopyCommand({ command }: { command: string }) {
     </button>
   );
 }
+function Repositories() {
+  const session = useSession();
+  const user = session.isSuccess ? session.data : undefined;
+  const projects = useProjects(user?.login ? user.cache_id : undefined);
+  if (!user?.login) return null;
+  return (
+    <section className="repositories">
+      <h2>Repositories</h2>
+      <p>
+        Everything connected to Forge CI. The menu in the sidebar lists only
+        repositories where CI has run.
+      </p>
+      {projects.isError ? (
+        <p role="alert">Unable to load repositories.</p>
+      ) : projects.isPending ? (
+        <Loading>Loading repositories…</Loading>
+      ) : (
+        <RepoList
+          repos={projects.data}
+          row={(p) => (
+            <>
+              <Link to={"/?project=" + p.id}>{p.name}</Link>
+              {p.has_runs ? (
+                <small>CI has run</small>
+              ) : (
+                <Link
+                  to={"/new?repo=" + p.id}
+                  aria-label={"Set up CI for " + p.name}
+                >
+                  Set up CI
+                </Link>
+              )}
+            </>
+          )}
+        />
+      )}
+    </section>
+  );
+}
 export function SettingsPage() {
   const { theme, toggle } = useTheme();
 
@@ -55,6 +98,7 @@ export function SettingsPage() {
           ))}
         </div>
       </section>
+      <Repositories />
       <section className="commands">
         <h2>
           <Terminal />

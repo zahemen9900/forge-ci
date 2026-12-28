@@ -11,7 +11,16 @@ from .settings import Project
 router = APIRouter(prefix="/api/v1/projects")
 
 
-def info(db: Connection, p: Project, role: Role) -> ProjectInfo:
+def with_runs(db: Connection) -> set[int]:
+    """Repositories where CI has run, either as Actions jobs or as native pipelines."""
+    return set(
+        db.execute(
+            text("SELECT project FROM actions_jobs UNION SELECT project FROM runs")
+        ).scalars()
+    )
+
+
+def info(db: Connection, p: Project, role: Role, used: set[int]) -> ProjectInfo:
     args = dict(id=p.id, installation=p.installation, name=p.name)
     row = (
         db.execute(
@@ -36,6 +45,7 @@ def info(db: Connection, p: Project, role: Role) -> ProjectInfo:
         name=p.name,
         role=role,
         active=bool(row and row["active"]),
+        has_runs=p.id in used,
         synced=row["synced"] if row else None,
         sync_status=latest["status"] if latest else None,
         failure=latest["failure"] if latest else None,
@@ -47,16 +57,16 @@ def projects(request: Request) -> list[ProjectInfo]:
     with request.app.state.engine.connect() as db:
         who = actor(request, db)
         # The dashboard opens the first one. Sorting by time would move it while someone reads.
-        used = set(db.execute(text("SELECT DISTINCT project FROM actions_jobs")).scalars())
+        used = with_runs(db)
         listed = sorted(config(request).projects, key=lambda p: p.id not in used)
-        return [info(db, p, role) for p in listed if (role := who.role(p))]
+        return [info(db, p, role, used) for p in listed if (role := who.role(p))]
 
 
 @router.get("/{project_id}")
 def project(request: Request, project_id: int) -> ProjectInfo:
     with request.app.state.engine.connect() as db:
         who, p = access(request, db, project_id)
-        return info(db, p, who.role(p) or "viewer")
+        return info(db, p, who.role(p) or "viewer", with_runs(db))
 
 
 @router.post("/{project_id}/sync", status_code=202)

@@ -72,6 +72,15 @@ export type ActionsView = {
   jobs: ActionsJob[];
 };
 
+export const failures: Record<string, string> = {
+  public_repository:
+    "This repository is public, so its jobs stay on GitHub. A stranger's pull request could otherwise run code on your VPS.",
+  access_denied:
+    "GitHub refused access. Check that your Forge CI app is still installed on this repository.",
+  rate_limited: "GitHub is limiting requests. Forge CI will retry shortly.",
+  provider_error: "GitHub could not be reached. Forge CI will keep retrying.",
+};
+
 const results: Record<string, string> = {
   success: "succeeded",
   failure: "failed",

@@ -45,6 +45,10 @@ Then change one line in a workflow:
 runs-on: [self-hosted, forge]
 ```
 
+Or choose **Run CI on a new project** in the dashboard. Pick a repository and copy the prompt to your own coding agent. The agent opens a pull request from the `forge-ci/setup` branch, and the page shows that pull request, its jobs and how long they take. Forge CI itself never writes to your repositories.
+
+The repository menu lists only repositories where CI has run. **Settings** lists them all.
+
 Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm`. Forge already keeps those downloads on the VPS, and fetching a large cache from GitHub can take longer than the job.
 
 | Command | What it does |
@@ -61,7 +65,7 @@ For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --ye
 
 ## Inspect a job
 
-Open **Runs** and choose a job. Select a step for its output or **All logs** for the whole job. Search and download operate on the displayed preview. While the job runs, Forge checks GitHub every 15 seconds. If the log is still processing or has expired, the link to GitHub stays available.
+Open **Runs** and choose a job, or select **View in runs** in a job's details. The page address keeps the selected job, so you can bookmark it. Select a step for its output or **All logs** for the whole job. Search and download operate on the displayed preview. While the job runs, Forge checks GitHub every 15 seconds. If the log is still processing or has expired, the link to GitHub stays available.
 
 ## Limits of this version
 

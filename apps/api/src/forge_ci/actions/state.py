@@ -124,7 +124,12 @@ def tidy(engine: Engine, cfg: GitHub, api: GitHubActions) -> None:
             db,
             "SELECT * FROM runners WHERE ended IS NOT NULL AND cleaned=0 AND github_id IS NOT NULL",
         )
-        db.execute(text("DELETE FROM actions_jobs WHERE seen<:old"), dict(old=now - KEEP))
+        # The last job stays, so a quiet repository is still known to have used CI.
+        db.execute(
+            text("""DELETE FROM actions_jobs WHERE seen<:old AND id NOT IN
+            (SELECT max(id) FROM actions_jobs WHERE status='completed' GROUP BY project)"""),
+            dict(old=now - KEEP),
+        )
         db.execute(text("DELETE FROM runners WHERE ended<:old"), dict(old=now - KEEP))
     for r in idle:
         if (p := projects.get(r["project"])) and not api.busy(p, r["github_id"]):
@@ -219,16 +224,26 @@ def poll(engine: Engine, github: GitHub, cfg: Actions, api: GitHubActions) -> di
 
 
 def reserve(engine: Engine, cfg: GitHub, actions: Actions, worker: str) -> Row | None:
-    """Take the single slot for the oldest waiting job, across both engines."""
+    """Take one slot on this worker for the oldest waiting job that still needs a runner."""
     now = int(time.time())
     ids = [p.id for p in cfg.projects]
     try:
         with transaction(engine) as db:
             expire(db)
-            if rows(db, "SELECT 1 FROM attempts WHERE ended IS NULL") or rows(
-                db, "SELECT 1 FROM runners WHERE ended IS NULL"
-            ):
+            if rows(
+                db, "SELECT 1 FROM attempts WHERE worker=:w AND ended IS NULL", w=worker
+            ) or rows(db, "SELECT 1 FROM runners WHERE worker=:w AND ended IS NULL", w=worker):
                 return None
+            # Count active unassigned runners per project so multiple workers never
+            # spin up more runners than there are queued jobs waiting for them.
+            in_flight = {
+                r["project"]: r["count"]
+                for r in rows(
+                    db,
+                    """SELECT project, count(*) AS count FROM runners
+                    WHERE ended IS NULL AND job IS NULL GROUP BY project""",
+                )
+            }
             # Require a poll newer than this repository's last runner. Otherwise a
             # job that already finished could still look queued.
             waiting = rows(
@@ -239,7 +254,21 @@ def reserve(engine: Engine, cfg: GitHub, actions: Actions, worker: str) -> Row |
                 ORDER BY created,id""",
                 fresh=now - 120,
             )
-            job = next((j for j in waiting if j["project"] in ids), None)
+            queued_per_project: dict[int, int] = {}
+            for item in waiting:
+                if item["project"] in ids:
+                    queued_per_project[item["project"]] = (
+                        queued_per_project.get(item["project"], 0) + 1
+                    )
+            job = next(
+                (
+                    j
+                    for j in waiting
+                    if j["project"] in ids
+                    and queued_per_project[j["project"]] > in_flight.get(j["project"], 0)
+                ),
+                None,
+            )
             if not job:
                 return None
             row = dict(

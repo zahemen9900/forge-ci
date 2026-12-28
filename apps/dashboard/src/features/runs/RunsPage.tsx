@@ -43,17 +43,38 @@ function History(scope: Scope) {
   const selected = requested
     ? runs?.find((r) => r.id === requested)
     : runs?.[0];
+  const job = params.get("job");
   // Keep polling from changing the run under an approval or cancellation.
   useEffect(() => {
     if (!requested && selected)
       setParams(
-        { project: String(scope.project.id), run: selected.id },
+        {
+          project: String(scope.project.id),
+          run: selected.id,
+          ...(job ? { job } : {}),
+        },
         { replace: true },
       );
-  }, [requested, selected, scope.project.id, setParams]);
+  }, [requested, selected, job, scope.project.id, setParams]);
   function select(run: Run) {
-    setParams({ project: String(scope.project.id), run: run.id });
+    setParams({
+      project: String(scope.project.id),
+      run: run.id,
+      ...(job ? { job } : {}),
+    });
   }
+  const pick = {
+    id: Number(job) || null,
+    set: (id: number | null) =>
+      setParams(
+        {
+          project: String(scope.project.id),
+          ...(requested ? { run: requested } : {}),
+          ...(id ? { job: String(id) } : {}),
+        },
+        { replace: true },
+      ),
+  };
   const canWrite =
     scope.project.role === "administrator" ||
     scope.project.role === "maintainer";
@@ -64,13 +85,15 @@ function History(scope: Scope) {
   const enabled = actions.data?.enabled ? actions.data : undefined;
   // Native pipelines are optional. Hide them until someone uses one.
   if (enabled && !runs?.length && !requested)
-    return <ActionsJobs scope={scope} data={enabled} split />;
+    return <ActionsJobs scope={scope} data={enabled} split pick={pick} />;
   return (
     <>
       {actions.isError ? (
         <p role="alert">Unable to load GitHub Actions jobs.</p>
       ) : (
-        enabled && <ActionsJobs scope={scope} data={enabled} split />
+        enabled && (
+          <ActionsJobs scope={scope} data={enabled} split pick={pick} />
+        )
       )}
       {canWrite && (
         <div className="new-run">

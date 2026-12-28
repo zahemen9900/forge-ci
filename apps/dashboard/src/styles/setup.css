@@ -1,0 +1,131 @@
+.setup-grid {
+  display: grid;
+  grid-template-columns: minmax(270px, 34%) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.setup-steps > section + section {
+  margin-top: 16px;
+}
+.setup .setup-repos .repo-list button {
+  width: 100%;
+  border-color: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+.setup .repo-list button > span {
+  flex: 1;
+  min-width: 0;
+}
+.setup .repo-list button small {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.setup .repo-list button:focus-visible {
+  outline-offset: -3px;
+}
+.setup .repo-list label input {
+  padding-left: 36px;
+}
+.setup-repos > p {
+  font-size: 13px;
+  margin-top: 14px;
+}
+.setup p a {
+  display: inline;
+}
+.setup fieldset {
+  border: 0;
+  padding: 0;
+  margin: 20px 0 0;
+  min-width: 0;
+}
+.setup legend,
+.setup .notes {
+  padding: 0;
+  font-weight: 560;
+  font-size: 14px;
+}
+.setup fieldset label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 10px;
+  cursor: pointer;
+}
+.setup fieldset input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  padding: 0;
+  accent-color: var(--primary);
+}
+.setup .notes {
+  display: block;
+  margin-top: 20px;
+}
+.setup textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  font: inherit;
+  font-weight: 400;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  resize: vertical;
+}
+.setup .spread {
+  flex-wrap: wrap;
+}
+.setup pre {
+  margin-top: 14px;
+  max-height: 300px;
+  font-size: 12px;
+}
+.stage {
+  display: flex;
+  gap: 13px;
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--edge);
+}
+.stage > svg {
+  margin-top: 3px;
+  color: var(--sub);
+}
+.stage > div {
+  flex: 1;
+  min-width: 0;
+}
+.stage h3 {
+  font-size: 15px;
+}
+.stage p {
+  margin-top: 4px;
+}
+.stage ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.stage li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.stage li a {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 840px) {
+  .setup-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup .repo-list ul {
+    max-height: 240px;
+  }
+}

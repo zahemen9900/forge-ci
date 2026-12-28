@@ -1,6 +1,13 @@
 import { useId, useMemo, useState } from "react";
-import { RefreshCw, Terminal, Download, ChevronRight } from "lucide-react";
+import {
+  LoaderCircle,
+  RefreshCw,
+  Terminal,
+  Download,
+  ChevronRight,
+} from "lucide-react";
 import { useRead, type ActionsJob, type Scope } from "../../api/ci";
+import { Loading } from "../../components/Loading";
 import { duration } from "./timing";
 import { Badge } from "../../components/ProjectPage";
 
@@ -184,7 +191,7 @@ function Logs({
           Unable to load logs. Refresh or check access on GitHub.
         </p>
       ) : result.isPending && !step ? (
-        <p role="status">Loading steps and logs…</p>
+        <Loading>Loading steps and logs…</Loading>
       ) : result.isPending || data?.log_state === "available" ? (
         <>
           <div className="output-tools">
@@ -209,7 +216,7 @@ function Logs({
           <pre aria-label="Job log output" tabIndex={0}>
             {result.isPending ? (
               <span role="status" className="log-loading">
-                Loading step logs…
+                <LoaderCircle size={14} aria-hidden="true" /> Loading step logs…
               </span>
             ) : (
               matches || (query ? "No matching lines." : "No log output.")

@@ -28,7 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     engine = create_db_engine(settings)
 
-    async def poll_actions(app: FastAPI) -> None:
+    async def poll_actions(app: FastAPI, wake: asyncio.Event) -> None:
         github, actions = settings.github, settings.actions
         if not github or not actions:
             return
@@ -36,9 +36,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with httpx.Client(timeout=15, trust_env=False) as http:
             api = GitHubActions(http, lambda p: app_jwt(github.signing_app(p)))
             while True:
+                wake.clear()
                 delay, failures = await asyncio.to_thread(watch, engine, github, actions, api)
                 app.state.actions_failures = failures
-                await asyncio.sleep(delay)
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(wake.wait(), timeout=delay)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -48,13 +50,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if github and github.private_key:
             tasks.append(asyncio.create_task(consume(engine, settings)))
             if settings.actions:
+                wake = asyncio.Event()
+                loop = asyncio.get_running_loop()
+
+                def wake_actions(delay: float = 0.0) -> None:
+                    if delay > 0:
+                        loop.call_soon_threadsafe(loop.call_later, delay, wake.set)
+                    else:
+                        loop.call_soon_threadsafe(wake.set)
+
+                app.state.wake_actions = wake_actions
                 app.state.actions_api = GitHubActions(
                     client, lambda p: app_jwt(github.signing_app(p))
                 )
-                tasks.append(asyncio.create_task(poll_actions(app)))
+                tasks.append(asyncio.create_task(poll_actions(app, wake)))
         try:
             yield
         finally:
+            app.state.wake_actions = lambda delay=0.0: None
             for task in tasks:
                 task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -74,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.actions_api = None
     app.state.actions_failures = {}
+    app.state.wake_actions = lambda delay=0.0: None
     app.state.session_factory = create_session_factory(engine)
     app.add_middleware(RequestIdMiddleware)
     for exc in (RequestValidationError, HTTPException, Exception):

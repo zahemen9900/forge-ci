@@ -301,6 +301,30 @@ def test_repositories_with_jobs_are_listed_first(forge):
         assert listed() == [11, 12]
 
 
+def test_projects_say_whether_ci_has_run(forge):
+    """The repository menu shows only these. Old history is removed, but not this fact."""
+    login(forge)
+
+    def used():
+        listed = {p["id"]: p["has_runs"] for p in forge.get("/api/v1/projects").json()}
+        assert forge.get(PROJECT).json()["has_runs"] is listed[11]
+        return listed[11]
+
+    assert used() is False
+    forge.fake.add(1)
+    forge.fake.add(2)
+    poll(forge)
+    assert used() is True
+    for number in (1, 2):
+        forge.fake.jobs[number].update(status="completed", conclusion="success")
+    poll(forge)
+    with forge.app.state.engine.begin() as db:
+        db.execute(text("UPDATE actions_jobs SET seen=seen-:s"), dict(s=state.KEEP + 60))
+    poll(forge)
+    assert used() is True
+    assert [j["id"] for j in forge.get(PROJECT + "/actions").json()["jobs"]] == [2]
+
+
 def test_one_job_from_queue_to_result(forge):
     forge.fake.add(2)
     forge.fake.add(1)
@@ -551,6 +575,58 @@ def test_unsafe_download_is_never_followed(forge):
         result = forge.get(PROJECT + "/actions/1?step=1")
         assert result.json()["log_state"] == "unavailable"
         assert "secret" not in result.text
+
+
+def test_multiple_workers_run_in_parallel_without_oversubscribing(client):
+    token2 = "fixture-runner-" + "y" * 40
+    cfg = client.app.state.settings
+    cfg.actions = Actions(
+        workers=[
+            dict(id="vps-1", token_digest=hashlib.sha256(TOKEN.encode()).hexdigest()),
+            dict(id="vps-2", token_digest=hashlib.sha256(token2.encode()).hexdigest()),
+        ]
+    )
+    send(client)
+    reconcile(client)
+    fake = FakeGitHub()
+    wakes = []
+    with TestClient(create_app(cfg), base_url="https://ci.example.test") as api:
+        with httpx.Client(transport=httpx.MockTransport(fake)) as http:
+            api.app.state.actions_api = GitHubActions(http, lambda p: "app-jwt")
+            api.app.state.wake_actions = wakes.append
+            api.fake = fake
+            # Only 1 queued job: second worker must not oversubscribe a wasted runner.
+            fake.add(1)
+            poll(api)
+            first = post(api, "/poll", READY, token=TOKEN).json()["runner"]
+            assert first is not None
+            assert post(api, "/poll", READY, token=token2).json()["runner"] is None
+            # Add a second queued job: second worker immediately takes a parallel runner.
+            fake.add(2)
+            poll(api)
+            second = post(api, "/poll", READY, token=token2).json()["runner"]
+            assert second is not None and second["id"] != first["id"]
+            # Neither worker can take a second slot on itself.
+            assert post(api, "/poll", READY, token=TOKEN).json()["runner"] is None
+            # Finishing wakes the poller right after the next whole-second tick.
+            done = post(api, f"/{first['id']}/finish", {"status": "succeeded"}, token=TOKEN)
+            assert done.is_success
+            assert wakes == [1.05]
+
+
+def test_workflow_job_webhook_wakes_poller_only_for_valid_events(forge):
+    wakes = []
+    forge.app.state.wake_actions = wakes.append
+    payload = dict(installation={"id": 1}, repository=REPO, action="queued")
+    assert send(forge, payload, event="workflow_job").status_code == 204
+    assert wakes == [0.0]
+    assert send(forge, payload | {"action": "in_progress"}, event="workflow_job").status_code == 204
+    assert wakes == [0.0]
+    wrong_repo = payload | {"repository": dict(REPO, id=99)}
+    assert send(forge, wrong_repo, event="workflow_job").status_code == 403
+    assert wakes == [0.0]
+    assert send(forge, payload, event="workflow_job", alter=b" ").status_code == 401
+    assert wakes == [0.0]
 
 
 def test_a_repository_that_changed_owner_gets_no_runner(forge):

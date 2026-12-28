@@ -1,7 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { Link } from "react-router-dom";
 import { Search, GitBranch, ChevronRight, ExternalLink } from "lucide-react";
 import { Terrain } from "../../components/Terrain";
-import { duration, elapsed } from "./timing";
+import { duration, elapsed, useNow } from "./timing";
 import {
   Dot,
   Performance,
@@ -11,6 +12,7 @@ import {
 } from "./JobActivity";
 import { Badge } from "../../components/ProjectPage";
 import {
+  failures,
   jobStatus,
   stamp,
   type ActionsJob,
@@ -18,36 +20,34 @@ import {
   type Scope,
 } from "../../api/ci";
 
-const failures: Record<string, string> = {
-  public_repository:
-    "This repository is public, so its jobs stay on GitHub. A stranger's pull request could otherwise run code on your VPS.",
-  access_denied:
-    "GitHub refused access. Check that your Forge CI app is still installed on this repository.",
-  rate_limited: "GitHub is limiting requests. Forge CI will retry shortly.",
-  provider_error: "GitHub could not be reached. Forge CI will keep retrying.",
-};
 export function ActionsJobs({
   scope,
   data,
   overview = false,
   split = false,
+  pick,
 }: {
   data: ActionsView;
   scope?: Scope;
   overview?: boolean;
   split?: boolean;
+  /** Set when the page's address holds the selected job. */
+  pick?: { id: number | null; set: (id: number | null) => void };
 }) {
   const { jobs } = data;
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
-  const [picked, setPicked] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now() / 1000);
-  const running = jobs.some((j) => jobStatus(j) === "running");
+  const [local, setLocal] = useState<number | null>(null);
+  const picked = pick ? pick.id : local;
+  const setPicked = pick ? pick.set : setLocal;
+  const now = useNow(jobs.some((j) => jobStatus(j) === "running"));
+  const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
+    if (split && picked)
+      list.current
+        ?.querySelector('[aria-pressed="true"]')
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [split, picked]);
   const statuses = [...new Set(jobs.map(jobStatus))];
   const shown = jobs.filter(
     (j) =>
@@ -87,6 +87,18 @@ export function ActionsJobs({
                 workflow file:
               </p>
               <code>runs-on: [{data.runs_on.join(", ")}]</code>
+              {scope && (
+                <Link
+                  to={
+                    "/new?project=" +
+                    scope.project.id +
+                    "&repo=" +
+                    scope.project.id
+                  }
+                >
+                  Or let your coding agent do it <ChevronRight size={16} />
+                </Link>
+              )}
             </section>
           </>
         )
@@ -147,6 +159,11 @@ export function ActionsJobs({
               )}
             </select>
           </div>
+          {split && picked !== null && !jobs.some((j) => j.id === picked) && (
+            <p role="alert">
+              That job is no longer in the recent list. Select another job.
+            </p>
+          )}
           {!shown.length ? (
             <div className="empty">
               <h3>No matching jobs</h3>
@@ -161,7 +178,7 @@ export function ActionsJobs({
             </div>
           ) : (
             <div className={split ? "job-board split" : "job-board"}>
-              <div className="job-list">
+              <div className="job-list" ref={list}>
                 {shown.map((job) => {
                   const state = jobStatus(job),
                     time = elapsed(job, now);

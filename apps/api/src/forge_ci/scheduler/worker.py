@@ -64,7 +64,7 @@ def claim(request: Request) -> Row | Response:
             or not info.ready
             or info.reason not in ("ready", "ok")
             or rows(db, "SELECT 1 FROM attempts WHERE ended IS NULL")
-            or rows(db, "SELECT 1 FROM runners WHERE ended IS NULL")
+            or rows(db, "SELECT 1 FROM runners WHERE worker=:w AND ended IS NULL", w=w.id)
         ):
             return Response(status_code=204)
         for r in rows(

@@ -21,7 +21,7 @@ The worker runs as `forge-runner` with its own rootless Docker daemon and takes 
 
 ## What the worker checks
 
-- The worker, its Docker daemon and each job container sit under `forgeci.slice`. It has a CPU quota and memory limit of at most half the host, no swap and low priority.
+- The worker, its Docker daemon and each job container sit under `forgeci.slice`. It has a CPU quota leaving at least one core for the host (up to `CPUS - 1`), a memory limit of at most 70% of host RAM, no swap and low CPU/I/O priority (`CPUWeight=10`, `IOWeight=10`).
 - The account's own systemd slice has the CPU, memory and process controllers. Rootless Docker reads them there and silently drops a limit that is missing.
 - `/var/lib/forge-ci-worker` is its own mounted filesystem and holds all Docker data.
 - The worker's account cannot open a loopback connection, which proves the firewall rules are loaded.
@@ -29,7 +29,7 @@ The worker runs as `forge-runner` with its own rootless Docker daemon and takes 
 
 An Actions job runs GitHub's runner as UID 1001. It has internet access and a cache volume for its repository. It gets no host folder and no Docker socket.
 
-The volume keeps downloads for npm, pnpm, Yarn, pip, uv, Go, Cargo, Gradle, Maven and Playwright. Tools from `setup-*` actions are fetched again for each job, so packages one job installs cannot reach the next. Playwright system libraries are not kept. Workflows that run `mvn install` also leave their own packages there. Other tools can use a folder under `/cache`. A job that sets its own cache location uses that instead.
+The volume keeps downloads and incremental caches for npm, pnpm, Yarn, Corepack, Node V8 compile cache (`NODE_COMPILE_CACHE`), pip, uv, Go (`GOMODCACHE` and `GOCACHE`), Cargo, Gradle, Maven, Playwright, Turborepo, Ruff, Mypy, ccache, sccache and pre-commit. Node 22 LTS, Node 24 LTS, Corepack and uv are pre-installed in the runner image's own `/opt/hostedtoolcache` and `/usr/local/bin`, so `actions/setup-node` resolves locally while keeping every job's installed packages isolated. `/tmp` is mounted as an in-memory `tmpfs` (bounded by the container's cgroup memory limit), and each job's ephemeral `_work` directory lives on the cache filesystem so `pnpm` and `uv` can hardlink packages instead of copying them. Workflows that run `mvn install` also leave their own packages there. Other tools can use a folder under `/cache`. A job that sets its own cache location uses that instead.
 
 A native job runs as UID 65532 with a read-only root, no capabilities and no network. Its image must be pinned by digest and provide `/bin/sleep`, `/bin/sh`, GNU `/bin/tar` and `/usr/bin/python3`.
 

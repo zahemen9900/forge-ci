@@ -4,6 +4,7 @@ export type Project = {
   id: number;
   name: string;
   active: boolean;
+  has_runs: boolean;
   role: "administrator" | "maintainer" | "viewer";
   synced: number | null;
   sync_status: string | null;

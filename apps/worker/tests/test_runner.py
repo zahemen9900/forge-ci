@@ -14,6 +14,7 @@ from forge_worker.docker import (
     CACHE_TARGETS,
     RUNNER_START,
     Docker,
+    cpu_list,
     runner_flags,
     stream,
 )
@@ -94,7 +95,13 @@ def test_systemd_sees_the_real_state(
 
 def test_configuration_is_not_an_argument() -> None:
     args = runner_flags("forge-x", "image", 11, 2, 4096)
-    assert args[-2] == RUNNER_START and "--memory-swap=4096m" in args
+    assert args[-3] == RUNNER_START and "--memory-swap=4096m" in args
+    assert "--shm-size=1024m" in args
+    assert "--tmpfs" in args and any(a.startswith("/tmp:rw,nosuid,nodev,size=") for a in args)
+    assert "--env=GOCACHE=/cache/go-build" in args
+    assert "--env=NODE_COMPILE_CACHE=/cache/node-compile" in args
+    assert "--env=TURBO_CACHE_DIR=/cache/turbo" in args
+    assert "--env=NEXT_TELEMETRY_DISABLED=1" in args
     text = " ".join(args)
     for banned in ("--privileged", "docker.sock", "SYS_ADMIN", "NET_RAW", "NET_ADMIN", "--device"):
         assert banned not in text
@@ -103,7 +110,14 @@ def test_configuration_is_not_an_argument() -> None:
 @pytest.mark.parametrize(("cpu", "seen"), [(2, "0-1"), (1.5, "0-1"), (0.5, "0-0")])
 def test_job_sees_only_the_cpus_it_may_use(cpu: float, seen: str) -> None:
     args = runner_flags("forge-x", "image", 11, cpu, 4096)
-    assert f"--cpus={cpu}" in args and args[-2:] == [RUNNER_START, seen]
+    assert f"--cpus={cpu}" in args and args[-3:] == [RUNNER_START, seen, "forge-x"]
+
+
+@pytest.mark.parametrize(
+    ("cpu", "host", "seen"), [(2, 4, "2-3"), (3, 4, "1-3"), (4, 4, "0-3"), (1, 2, "1-1")]
+)
+def test_cpu_affinity_avoids_cpu_zero_when_room_exists(cpu: float, host: int, seen: str) -> None:
+    assert cpu_list(cpu, host) == seen
 
 
 def test_installed_packages_are_not_shared_between_jobs() -> None:
@@ -171,6 +185,86 @@ def test_start_script_reads_long_configuration(tmp_path: Path) -> None:
     )
     # No arguments: those are visible to every account on the host.
     assert result.stdout == "01" + config
+
+
+def test_same_filesystem_workspace_hardlinks_and_cleans_up(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    home = tmp_path / "home"
+    cache.mkdir()
+    home.mkdir()
+    stale = cache / ".work" / "stale-job"
+    stale.mkdir(parents=True)
+    (stale / "leftover").write_text("old")
+    (cache / "pkg.bin").write_text("hello")
+    fake = home / "run.sh"
+    fake.write_text(
+        f'#!/bin/sh\nln "{cache}/pkg.bin" "{home}/_work/linked.bin" && '
+        f'[ ! -e "{stale}" ] && exit 7\n'
+    )
+    fake.chmod(0o755)
+    script = (
+        RUNNER_START.replace("/home/runner/run.sh", str(fake))
+        .replace("/home/runner", str(home))
+        .replace("/cache", str(cache))
+    )
+    result = subprocess.run(
+        ["/bin/sh", "-c", script, "0-0", "forge-job1"],
+        input="secret\n",
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 7
+    assert not (cache / ".work" / "forge-job1").exists()
+    assert not stale.exists()
+
+
+def test_verified_mounts_allow_tmpfs_only_on_tmp_and_reject_binds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_mounts = [dict(Type="volume", Name="forge-cache-11", Destination=t) for t in CACHE_TARGETS]
+    for extra, allowed in [
+        ([dict(Type="tmpfs", Destination="/tmp")], True),
+        ([dict(Type="tmpfs", Destination="/var")], False),
+        ([dict(Type="bind", Source="/etc", Destination="/etc")], False),
+    ]:
+        found = dict(
+            Id="c" * 64,
+            State=dict(Running=True, Pid=1),
+            HostConfig=dict(Privileged=False, Devices=None),
+            Mounts=base_mounts + extra,
+        )
+        monkeypatch.setattr(Docker, "call", lambda *_, f=found, **__: json.dumps([f]).encode())
+        monkeypatch.setattr(Docker, "prepare_cache", lambda *_: None)
+        monkeypatch.setattr(limits, "budget", lambda: (2.0, 4096))
+        monkeypatch.setattr(limits, "verify_runner", lambda *_: None)
+        monkeypatch.setattr(
+            "forge_worker.docker.stream",
+            lambda command, write, check, secret: 0 if secret() == b"cfg\n" else 1,
+        )
+        if allowed:
+            assert Docker().github("forge-x", 11, "cfg", lambda _: None, lambda: None) == 0
+        else:
+            with pytest.raises(ValueError):
+                Docker().github("forge-x", 11, "cfg", lambda _: None, lambda: None)
+
+
+def test_budget_caps_daemon_reserve_and_aggregate_allows_cpus_minus_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "cpu.max").write_text("300000 100000")
+    (tmp_path / "memory.max").write_text(str(10 << 30))
+    (tmp_path / "memory.high").write_text(str(9 << 30))
+    (tmp_path / "memory.swap.max").write_text("0")
+    (tmp_path / "cpu.weight").write_text("10")
+    (tmp_path / "io.weight").write_text("default 10")
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(limits, "meminfo", {"MemTotal": 16000}.get)
+    limits.aggregate(tmp_path)
+    # 10 GiB slice caps daemon reserve at 512 MiB instead of taking 15% (~1.5 GiB).
+    assert limits.budget(tmp_path) == (3.0, 10240 - 512)
+    (tmp_path / "cpu.max").write_text("400000 100000")
+    with pytest.raises(ValueError):
+        limits.aggregate(tmp_path)
 
 
 @pytest.mark.parametrize(("available", "busy"), [(9000, False), (4000, True)])
@@ -284,8 +378,17 @@ def test_cache_folders_are_never_created_as_root(
     # The volume exists but was never recorded: an earlier preparation was interrupted.
     Docker().prepare_cache(11, "image")
     assert any("--entrypoint=/bin/chown" in args for args in calls)
+    [create] = [args for args in calls if "--entrypoint=/bin/mkdir" in args]
+    assert "--user=1001" in create and "--network=none" in create
+    assert set(create) >= {"/cache/" + folder for folder in CACHE_HOME.values()}
+    # Warm jobs skip the helper container once the volume is initialized for this schema.
+    calls.clear()
+    Docker().prepare_cache(11, "image")
+    assert not [args for args in calls if args[0] == "run"]
+    # Legacy caches.json (without schema version) creates folders as runner, never as root.
+    (tmp_path / "caches.json").write_text(json.dumps({"forge-cache-11": 123.0}))
     calls.clear()
     Docker().prepare_cache(11, "image")
     [create] = [args for args in calls if args[0] == "run"]
     assert "--user=1001" in create and "--network=none" in create
-    assert set(create) >= {"/cache/" + folder for folder in CACHE_HOME.values()}
+    assert not any("--entrypoint=/bin/chown" in args for args in calls)

@@ -91,8 +91,20 @@ async function fixture(page: Page) {
       return json({ enabled: false, jobs: [], runs_on: [], failure: null });
     if (path === "projects")
       return json([
-        { id: 11, name: "acme/retrieval", active: true, role: "administrator" },
-        { id: 12, name: "acme/docs", active: true, role: "viewer" },
+        {
+          id: 11,
+          name: "acme/retrieval",
+          active: true,
+          has_runs: true,
+          role: "administrator",
+        },
+        {
+          id: 12,
+          name: "acme/docs",
+          active: true,
+          has_runs: true,
+          role: "viewer",
+        },
       ]);
     if (path === "projects/11/pulls")
       return json([

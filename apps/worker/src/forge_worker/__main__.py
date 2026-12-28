@@ -41,6 +41,7 @@ def main() -> None:
         loops: list[Runner | Worker] = [Runner(client, host)]
         if os.getenv("FORGE_WORKER_NATIVE") == "1":
             loops.append(Worker(client, host, caps))
+        hot = 0
         while True:
             busy = False
             for loop in loops:
@@ -50,8 +51,11 @@ def main() -> None:
                     print(f"API unavailable: {type(exc).__name__}", file=sys.stderr, flush=True)
                     if isinstance(loop, Worker):
                         loop.registered = False
-            if not busy:
-                time.sleep(5)
+            if busy:
+                hot = 3
+            else:
+                time.sleep(1.5 if hot > 0 else 5)
+                hot = max(0, hot - 1)
 
 
 if __name__ == "__main__":

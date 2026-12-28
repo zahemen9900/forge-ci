@@ -5,6 +5,7 @@ import hmac
 import json
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -29,6 +30,7 @@ ACTIONS = {
     "installation_repositories": {"added", "removed"},
     "check_run": {"rerequested"},
     "push": {""},
+    "workflow_job": {"queued", "completed"},
 }
 
 
@@ -142,7 +144,12 @@ def enqueue(
 
 
 def ingest(
-    engine: Engine, cfg: GitHub, event: str, delivery: str, body: bytes
+    engine: Engine,
+    cfg: GitHub,
+    event: str,
+    delivery: str,
+    body: bytes,
+    wake: Callable[[float], None] | None = None,
 ) -> Receipt | Response:
     if event not in ACTIONS:
         return Response(status_code=204)
@@ -174,6 +181,10 @@ def ingest(
             ]
         if not projects:
             raise HTTPException(403)
+        if event == "workflow_job":
+            if wake:
+                wake(0.0)
+            return Response(status_code=204)
         fields = identity(data, event, cfg)
     except (ValueError, TypeError, KeyError, RecursionError) as exc:
         raise HTTPException(400) from exc
@@ -207,5 +218,11 @@ async def github_webhook(request: Request) -> Receipt | Response:
     ):
         raise HTTPException(400)
     return await run_in_threadpool(
-        ingest, request.app.state.engine, cfg, events[0], deliveries[0], bytes(buf)
+        ingest,
+        request.app.state.engine,
+        cfg,
+        events[0],
+        deliveries[0],
+        bytes(buf),
+        request.app.state.wake_actions,
     )
