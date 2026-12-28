@@ -26,30 +26,47 @@ def suggest(taken: set[str]) -> str:
     return next(n for n in (f"vps-{i}" for i in range(2, 1000)) if n not in taken)
 
 
-def load() -> dict[str, Server]:
+def saved() -> dict[str, dict[str, Server]]:
     """How this computer logs in to each one. The main VPS never learns this."""
     try:
-        saved = json.loads(config_path().with_name("workers.json").read_text())
-        return {key: Server(**value) for key, value in saved.items()}
+        found = json.loads(config_path().with_name("workers.json").read_text())
+        return {
+            main: {key: Server(**value) for key, value in workers.items()}
+            for main, workers in found.items()
+        }
     except (OSError, ValueError, TypeError, AttributeError):
         return {}
 
 
-def store(servers: dict[str, Server]) -> None:
+def home(main: Server) -> str:
+    """Two main VPSes can use the same worker names. The user name in the login may change."""
+    host, port = address(main)
+    return f"{host} {port}"
+
+
+def load(main: Server) -> dict[str, Server]:
+    return saved().get(home(main), {})
+
+
+def store(main: Server, servers: dict[str, Server]) -> None:
     path = config_path().with_name("workers.json")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     data = {
-        key: dict(target=s.target, port=s.port, identity=s.identity) for key, s in servers.items()
+        name: {
+            key: dict(target=s.target, port=s.port, identity=s.identity) for key, s in own.items()
+        }
+        for name, own in (saved() | {home(main): servers}).items()
+        if own
     }
     path.write_text(json.dumps(data, indent=2) + "\n")
 
 
-def remember(key: str, server: Server) -> None:
-    store(load() | {key: server})
+def remember(main: Server, key: str, server: Server) -> None:
+    store(main, load(main) | {key: server})
 
 
-def forget(key: str) -> None:
-    store({k: s for k, s in load().items() if k != key})
+def forget(main: Server, key: str) -> None:
+    store(main, {k: s for k, s in load(main).items() if k != key})
 
 
 def listed(main: Server) -> list[dict[str, Any]]:
@@ -70,7 +87,7 @@ def address(server: Server) -> tuple[str, int]:
     pairs = (line.split(" ", 1) for line in done.stdout.decode(errors="replace").splitlines())
     found = {pair[0]: pair[1] for pair in pairs if len(pair) == 2}
     if done.returncode or "hostname" not in found:
-        raise Failure("Could not read the address of the new VPS. Use --address.")
+        raise Failure(f"Could not read the address of {server.target} from your SSH settings.")
     return found["hostname"], int(found.get("port", 22))
 
 

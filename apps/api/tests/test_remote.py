@@ -103,8 +103,53 @@ def test_adding_a_worker_again_replaces_its_token_and_keeps_its_mode(forge):
     assert post(forge, "/poll", READY, token=renewed).json()["mode"] == "paused"
 
 
+def test_another_server_does_not_inherit_the_state_of_the_old_one(forge):
+    engine = forge.app.state.engine
+    login(forge)
+    remote.add(engine, worker())
+    assert post(forge, "/poll", READY, token=SECOND).is_success
+    body = {"caches": [{"project": 11, "size": 20}]}
+    assert post(forge, "/usage", body, token=SECOND).is_success
+
+    def state():
+        cache = forge.get("/api/v1/storage?project_id=11").json()["cache"]
+        return cache, remote.listing(engine)[0]["online"]
+
+    assert state() == (20, True)
+    # Repairing the same server keeps its token, so its figures stay true.
+    remote.add(engine, worker())
+    assert state() == (20, True)
+    remote.add(engine, worker(token="fixture-runner-" + "q" * 40))
+    assert state() == (None, False)
+
+
+@pytest.mark.parametrize(("path", "body"), [("/poll", READY), ("/usage", {"caches": []})])
+def test_a_worker_removed_during_its_request_leaves_nothing(forge, monkeypatch, path, body):
+    engine = forge.app.state.engine
+    remote.add(engine, worker())
+    find = remote.find
+
+    def removed_after_the_first_look(db, digest):
+        found = find(db, digest)
+        monkeypatch.setattr(remote, "find", find)
+        assert remote.remove(engine, "vps-2")
+        return found
+
+    monkeypatch.setattr(remote, "find", removed_after_the_first_look)
+    assert post(forge, path, body, token=SECOND).status_code == 401
+    with engine.connect() as db:
+        assert not db.execute(text("SELECT 1 FROM workers WHERE id='vps-2'")).all()
+
+
 def test_names_and_servers_stay_separate(forge):
     engine = forge.app.state.engine
+    with engine.begin() as db:
+        db.execute(
+            text("INSERT INTO workers(id,project,last_seen,info) VALUES('by-hand',0,1,:info)"),
+            dict(info=remote.UNSEEN),
+        )
+    with pytest.raises(remote.Taken, match="different name"):
+        remote.add(engine, worker("by-hand"))
     with pytest.raises(remote.Taken, match="different name"):
         remote.add(engine, worker("vps"))
     remote.add(engine, worker())

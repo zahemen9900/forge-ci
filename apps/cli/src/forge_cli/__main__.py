@@ -572,7 +572,7 @@ def add_worker(args: argparse.Namespace) -> None:
     ui.note("Connecting the two servers…")
     workers.link(main, server, name, where or workers.address(server))
     # From here on, running this again or removing the worker needs the login.
-    workers.remember(name, server)
+    workers.remember(main, name, server)
     ui.good("Your main VPS can reach it")
     send(server, [*options, workers.ROLE])
     if not workers.online(main, name):
@@ -583,7 +583,7 @@ def add_worker(args: argparse.Namespace) -> None:
 def upgrade_workers(args: argparse.Namespace) -> None:
     require_build()
     main = Server.load()
-    saved = workers.load()
+    saved = workers.load(main)
     names = [args.name] if args.name else [w["id"] for w in workers.listed(main)]
     if not names:
         print("There are no extra workers.")
@@ -599,7 +599,7 @@ def upgrade_workers(args: argparse.Namespace) -> None:
 
 def remove_worker(args: argparse.Namespace) -> None:
     main = Server.load()
-    server = workers.load().get(args.name)
+    server = workers.load(main).get(args.name)
     known = args.name in {w["id"] for w in workers.listed(main)}
     if not known and not server:
         raise Failure(f"There is no extra worker called {args.name}.")
@@ -619,14 +619,12 @@ def remove_worker(args: argparse.Namespace) -> None:
         ui.note(f"Could not reach {server.target}, so Forge CI is still installed there.")
         ui.note(f"If it still exists, run this again later: forge workers remove {args.name}")
         return
-    workers.forget(args.name)
+    workers.forget(main, args.name)
     ui.good(f"Forge CI is removed from {server.target}")
 
 
 def uninstall(args: argparse.Namespace) -> None:
     server = Server.load()
-    if left := workers.load():
-        raise Failure(f"Remove the extra workers first: forge workers remove {next(iter(left))}")
     print(f"This removes Forge CI, its caches and its runner disk from {server.target}.")
     if args.purge:
         print("It also deletes run history and GitHub credentials.")

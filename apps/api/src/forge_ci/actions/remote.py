@@ -30,9 +30,10 @@ def add(engine: Engine, worker: Remote) -> None:
     """Add a worker, or replace the token of one with the same name."""
     now = int(time.time())
     with transaction(engine) as db:
-        # A project's own worker can have any name. It is set up by hand.
-        if worker.id == PRIMARY or rows(
-            db, "SELECT 1 FROM workers WHERE id=:id AND project!=0", id=worker.id
+        old = rows(db, "SELECT token_digest FROM remote_workers WHERE id=:id", id=worker.id)
+        # Workers that were set up by hand can have any name.
+        if worker.id == PRIMARY or (
+            not old and rows(db, "SELECT 1 FROM workers WHERE id=:id", id=worker.id)
         ):
             raise Taken(f"Another worker is already called {worker.id}. Choose a different name.")
         same = rows(
@@ -54,6 +55,13 @@ def add(engine: Engine, worker: Remote) -> None:
             ON CONFLICT(id) DO NOTHING"""),
             dict(id=worker.id, info=UNSEEN),
         )
+        if old and old[0]["token_digest"] != worker.token_digest:
+            # Another server took this name. What the old one reported is not true for it.
+            db.execute(
+                text("UPDATE workers SET last_seen=0,info=:info,measured=NULL WHERE id=:id"),
+                dict(id=worker.id, info=UNSEEN),
+            )
+            db.execute(text("DELETE FROM cache_usage WHERE worker=:id"), dict(id=worker.id))
 
 
 def remove(engine: Engine, name: str) -> bool:

@@ -508,6 +508,20 @@ def test_evicted_cache_disappears_even_during_a_measurement(
     assert host.usage.caches == {12: 70}
 
 
+def test_a_failed_preparation_is_measured_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = Docker()
+    host.usage.due = float("inf")
+
+    def fail(self: Docker, project: int, image: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Docker, "prepare_cache", fail)
+    monkeypatch.setattr(limits, "budget", lambda: (2, 4096))
+    with pytest.raises(OSError):
+        host.github("forge-" + "a" * 32, 11, "", lambda _: None, lambda: None)
+    assert host.usage.due == 0
+
+
 def test_a_slow_measurement_never_delays_a_job(monkeypatch: pytest.MonkeyPatch) -> None:
     host = Host(b"Job Test completed with result: Succeeded\n")
     release = threading.Event()

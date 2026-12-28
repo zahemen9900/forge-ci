@@ -16,6 +16,7 @@ ETC=/etc/forge-ci
 DATA=/var/lib/forge-ci
 STORE=/var/lib/forge-ci-worker
 TUNNEL=/var/lib/forge-ci-tunnel
+SSHD_CONF=/etc/ssh/sshd_config.d/00-forge-ci.conf
 IMAGE=/var/lib/forge-ci-worker.img
 UNITS=/etc/systemd/system
 MOUNT='var-lib-forge\x2dci\x2dworker.mount'
@@ -695,6 +696,30 @@ worker_remove() {
   as_api worker-remove "$1"
 }
 
+# The key alone cannot express these. Without them, GatewayPorts yes would offer the API on
+# every address, and the account could create sockets in shared folders.
+tunnel_limits() {
+  local found
+  cat >"$SSHD_CONF" <<CONF
+# Written by Forge CI. Only for the connection from the main server.
+Match User $TUNNEL_USER
+  GatewayPorts no
+  AllowTcpForwarding remote
+  AllowStreamLocalForwarding no
+Match all
+CONF
+  chmod 644 "$SSHD_CONF"
+  # Ask sshd itself, because other settings or a missing Include can win.
+  found=$(sshd -T -C "user=$TUNNEL_USER,host=main,addr=127.0.0.1" 2>/dev/null) || found=""
+  if ! grep -qix "gatewayports no" <<<"$found" ||
+    ! grep -qix "allowstreamlocalforwarding no" <<<"$found"; then
+    rm -f -- "$SSHD_CONF"
+    die "This server's SSH settings do not accept limits for $TUNNEL_USER. Check them with: sudo sshd -t. /etc/ssh/sshd_config must include /etc/ssh/sshd_config.d/*.conf."
+  fi
+  # Open connections stay. Without a running service, each connection reads the settings anyway.
+  ! systemctl -q is-active ssh.service || systemctl reload ssh.service
+}
+
 # On an extra worker. Reads the main server's public key. The account can do one thing:
 # let the main server listen on this server's loopback address.
 join() {
@@ -705,6 +730,7 @@ join() {
   # Its shell runs only the fixed command below. "*" means that no password works.
   id "$TUNNEL_USER" >/dev/null 2>&1 ||
     useradd --system --user-group --home-dir "$TUNNEL" --shell /bin/sh --password '*' "$TUNNEL_USER"
+  tunnel_limits
   # Owned by root, so the account cannot change what its key may do.
   install -d -m 755 "$TUNNEL" "$TUNNEL/.ssh"
   # Port 1 stands for "none", which this file has no word for.
@@ -785,14 +811,15 @@ root() { [ "$(id -u)" = 0 ] || die "Run this step with sudo."; }
 
 uninstall() {
   root
+  local uid file
   if [ "$ROLE" = worker ] && [ -e "$UNITS/forge-ci-api.service" ]; then
     die "This server is not an extra worker any more. Nothing was removed from it."
   fi
-  say "Removing Forge CI"
-  local uid file
+  # Without this server they would keep running and wait for it.
   for file in /etc/forge-ci/tunnels/*.conf; do
-    [ ! -e "$file" ] || systemctl disable -q --now "forge-ci-tunnel@$(basename "$file" .conf).service" 2>/dev/null || true
+    [ ! -e "$file" ] || die "Remove the extra workers first: forge workers remove $(basename "$file" .conf)"
   done
+  say "Removing Forge CI"
   systemctl disable -q --now forge-ci-image.timer forge-ci-worker.service forge-ci-api.service 2>/dev/null || true
   if uid=$(id -u forge-runner 2>/dev/null); then
     loginctl disable-linger forge-runner 2>/dev/null || true
@@ -820,6 +847,10 @@ uninstall() {
   userdel forge-runner 2>/dev/null || true
   pkill -u forge-tunnel 2>/dev/null || true
   userdel --force forge-tunnel 2>/dev/null || true
+  if [ -e "$SSHD_CONF" ]; then
+    rm -f -- "$SSHD_CONF"
+    systemctl reload ssh.service 2>/dev/null || true
+  fi
   systemctl daemon-reload
   [ ! -e /etc/forge-ci/masked-docker ] ||
     printf '%s\n' "Docker packages stay installed, and their root service stays off. To use it:" \

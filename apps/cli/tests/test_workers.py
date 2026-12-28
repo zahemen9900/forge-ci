@@ -14,6 +14,7 @@ SCRIPT = str(cli.REMOTE / "install.sh")
 DIGEST = "a" * 64
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43
 HOST_KEY = "ssh-ed25519 AAAAhost"
+MAIN = Server("me@main")
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +68,11 @@ def servers(monkeypatch):
     monkeypatch.setattr(
         cli, "send", lambda server, options: state.calls.append((server.target, "send", options))
     )
-    monkeypatch.setattr(workers, "address", lambda _: ("203.0.113.7", 2222))
+    monkeypatch.setattr(
+        workers,
+        "address",
+        lambda s: ("203.0.113.7", 2222) if s.target == "me@new" else (s.target.split("@")[1], 22),
+    )
     Server("me@main").save()
     return state
 
@@ -90,7 +95,7 @@ def test_add_connects_the_servers_before_the_long_installation(servers, monkeypa
     assert data["join"] == (KEY + "\n").encode()
     assert data["vps-2"].decode() == f"{DIGEST}\n203.0.113.7\n2222\n{HOST_KEY}\n"
     assert data["send"] == data["check"] == ["--cpus=2", "--role=worker"]
-    assert workers.load() == {"vps-2": Server("me@new")}
+    assert workers.load(MAIN) == {"vps-2": Server("me@new")}
     # The main VPS is still the one that every other command uses.
     assert Server.load().target == "me@main"
     assert "vps-2 is online" in capsys.readouterr().out
@@ -101,7 +106,7 @@ def test_a_refused_connection_installs_and_saves_nothing(servers, monkeypatch):
     with pytest.raises(SystemExit, match="refused forge-tunnel"):
         forge(monkeypatch, *ADD)
     assert not any(step == "send" for _, step, _ in servers.calls)
-    assert workers.load() == {}
+    assert workers.load(MAIN) == {}
 
 
 def test_an_older_main_vps_stops_before_any_change(servers, monkeypatch):
@@ -121,7 +126,7 @@ def test_add_asks_for_what_is_missing(servers, monkeypatch, capsys):
     forge(monkeypatch, "add")
     assert not answers
     assert "[vps-3]" in asked[2]
-    assert set(workers.load()) == {"vps-3"}
+    assert set(workers.load(MAIN)) == {"vps-3"}
 
 
 def test_a_script_must_name_everything(servers, monkeypatch):
@@ -137,7 +142,7 @@ def test_remove_ends_access_first_and_never_touches_a_main_installation(servers,
     steps = [(target, step) for target, step, _ in servers.calls]
     assert steps[1] == ("me@main", "bash /opt/forge-ci/install.sh admin worker-remove vps-2")
     assert steps[2] == ("me@new", "bash -s -- uninstall --purge --role=worker")
-    assert workers.load() == {}
+    assert workers.load(MAIN) == {}
 
 
 def test_a_lost_vps_can_be_removed(servers, monkeypatch, capsys):
@@ -153,16 +158,45 @@ def test_upgrade_needs_a_login_for_every_worker(servers, monkeypatch):
     servers.calls.clear()
     forge(monkeypatch, "upgrade", "--yes")
     assert servers.calls[-1] == ("me@new", "send", ["--role=worker"])
-    workers.forget("vps-2")
+    workers.forget(MAIN, "vps-2")
     with pytest.raises(SystemExit, match="no login for vps-2"):
         forge(monkeypatch, "upgrade", "--yes")
 
 
-def test_the_main_vps_stays_while_it_has_workers(servers, monkeypatch):
+def test_logins_belong_to_one_main_vps(servers, monkeypatch):
     forge(monkeypatch, *ADD)
-    monkeypatch.setattr("sys.argv", ["forge", "uninstall", "--yes"])
-    with pytest.raises(SystemExit, match="workers remove vps-2"):
-        cli.main()
+    servers.calls.clear()
+    servers.listed.clear()
+    other = Server("me@other")
+    other.save()
+    with pytest.raises(SystemExit, match="no extra worker called vps-2"):
+        forge(monkeypatch, "remove", "vps-2", "--yes")
+    assert {target for target, *_ in servers.calls} == {"me@other"}
+    workers.remember(other, "vps-2", Server("me@elsewhere"))
+    workers.forget(other, "vps-2")
+    # Another account on the same server still finds them.
+    assert workers.load(Server("root@main")) == {"vps-2": Server("me@new")}
+
+
+def test_the_main_vps_stays_while_it_has_workers(tmp_path):
+    """The server decides, because another computer may have added them."""
+    body = subprocess.run(
+        ["sed", "-nE", r"/^uninstall\(\) /,/^}/p", SCRIPT], capture_output=True, text=True
+    ).stdout.replace("/etc/", f"{tmp_path}/etc/")
+    # Everything after the check would change the server.
+    assert body.count('  say "Removing Forge CI"\n') == 1
+    body = body.split('  say "Removing Forge CI"\n')[0] + "  echo removing\n}"
+    script = f"set -euo pipefail\nROLE=main UNITS={tmp_path}\nroot() {{ :; }}\n"
+    script += f'die() {{ echo "$*"; exit 1; }}\n{body}\nuninstall'
+
+    def run():
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+    assert run().stdout == "removing\n"
+    (tmp_path / "etc/forge-ci/tunnels").mkdir(parents=True)
+    (tmp_path / "etc/forge-ci/tunnels/vps-2.conf").touch()
+    done = run()
+    assert done.returncode == 1 and "forge workers remove vps-2" in done.stdout
 
 
 def test_list(servers, monkeypatch, capsys):
@@ -218,13 +252,15 @@ def bash(folder, stdin, call, **stubs):
     fake = dict(
         root=":", systemctl=f'echo "systemctl $*" >>{folder}/log', tunnel_key=":", chown=":"
     )
+    fake["sshd"] = "printf 'gatewayports no\\nallowstreamlocalforwarding no\\n'"
     fake |= dict(as_api=f"cat >{folder}/saved", runuser=f'echo "ssh $*" >>{folder}/log') | stubs
-    names = "die|say|worker_add|worker_remove|join|token"
+    names = "die|say|worker_add|worker_remove|join|token|tunnel_limits"
     functions = subprocess.run(
         ["sed", "-nE", f"/^({names})\\(\\) /,/^}}/p", SCRIPT], capture_output=True, text=True
     ).stdout
     body = "\n".join(f"{name}() {{ {text}; }}" for name, text in fake.items())
     head = f"ETC={folder} TUNNEL={folder}/tunnel TUNNEL_USER=forge-tunnel PORT=8420"
+    head += f" SSHD_CONF={folder}/sshd.conf"
     return subprocess.run(
         ["bash", "-c", f"set -euo pipefail\n{head}\n{functions}\n{body}\n{call}"],
         input=stdin,
@@ -305,6 +341,23 @@ def test_the_worker_lets_the_main_server_do_one_thing(etc):
     again = bash(etc, KEY + "\n", "join", id=":")
     # The token stays, so running it again repairs a worker instead of replacing it.
     assert again.stdout == done.stdout and len(done.stdout.split("\n")[0]) == 64
+
+
+def test_the_worker_checks_the_limits_that_a_key_cannot_express(etc):
+    assert bash(etc, KEY + "\n", "join", id=":").returncode == 0
+    conf = (etc / "sshd.conf").read_text()
+    assert conf.index("Match User forge-tunnel") < conf.index("GatewayPorts no")
+    # Settings that follow in other files must apply to everyone again.
+    assert conf.endswith("Match all\n")
+    assert "systemctl reload ssh.service" in (etc / "log").read_text()
+
+
+@pytest.mark.parametrize("answer", ["echo gatewayports yes", "return 255"])
+def test_a_server_that_ignores_the_limits_is_not_joined(etc, answer):
+    done = bash(etc, KEY + "\n", "join", id=":", sshd=answer)
+    assert done.returncode == 1 and "sshd_config.d" in done.stderr
+    assert not (etc / "sshd.conf").exists() and not (etc / "tunnel").exists()
+    assert "reload" not in ((etc / "log").read_text() if (etc / "log").exists() else "")
 
 
 @pytest.mark.parametrize("key", ["", "ssh-rsa AAAA", 'command="id" ' + KEY, KEY + " x"])

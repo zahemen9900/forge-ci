@@ -54,8 +54,10 @@ def poll(request: Request, body: Registration) -> RunnerPoll:
     engine = request.app.state.engine
     # Read only, so a wrong token never waits for or takes the write lock.
     with engine.connect() as db:
-        w = identify(request, db)
+        identify(request, db)
     with transaction(engine) as db:
+        # Again, because the worker may have been removed since.
+        w = identify(request, db)
         # Project zero marks a worker shared by every repository.
         db.execute(
             text("""INSERT INTO workers(id,project,last_seen,info) VALUES(:id,0,:now,:info)
@@ -124,9 +126,11 @@ def finish(request: Request, rid: str, body: RunnerResult) -> dict[str, bool]:
 @router.post(PREFIX + "/usage")
 def usage(request: Request, body: UsageReport) -> dict[str, bool]:
     with request.app.state.engine.connect() as db:
-        w = identify(request, db)
+        identify(request, db)
     known = {p.id for p in config(request).projects}
     with transaction(request.app.state.engine) as db:
+        # Again, because the worker may have been removed since.
+        w = identify(request, db)
         if body.caches is not None:
             db.execute(
                 text("UPDATE workers SET measured=:now WHERE id=:w AND project=0"),

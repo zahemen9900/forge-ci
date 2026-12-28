@@ -41,7 +41,7 @@ One key covers every account you connect this way. GitHub does not let you make 
 An extra worker runs jobs from every enabled repository, so use only a VPS that you control. Root there can read the source code and secrets of the jobs it runs.
 
 - The main VPS connects to the worker over SSH, never the other way. It accepts no new login and opens no port.
-- The connection uses its own key. On the worker, that key belongs to `forge-tunnel`, an account without a password. It cannot open a shell or reach another service. It can only listen on `127.0.0.1:8420`, or close its own older connections.
+- The connection uses its own key. On the worker, that key belongs to `forge-tunnel`, an account without a password. It cannot open a shell or reach another service. It can only listen on `127.0.0.1:8420`, or close its own older connections. `/etc/ssh/sshd_config.d/00-forge-ci.conf` holds the limits that a key cannot express, such as staying on that address when `GatewayPorts` is on. It applies to this account only.
 - The worker's host keys arrive through your own SSH session, so the main VPS refuses a different server at that address.
 - The worker creates its own token. The main VPS stores only the digest. `forge workers remove` deletes it first, so removal works even when the worker does not answer.
 - The connection offers the worker the same API that `forge open` uses. Apart from its health check, every request there still needs a token or a session.

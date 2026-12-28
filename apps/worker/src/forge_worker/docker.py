@@ -410,7 +410,6 @@ class Docker:
         """Run GitHub's own runner for exactly one job."""
         image = os.environ.get("FORGE_WORKER_RUNNER_IMAGE", "forge-runner:local")
         cpu, memory = limits.budget()
-        self.prepare_cache(project, image)
         meter: Traffic | None = None
 
         def watched() -> None:
@@ -451,6 +450,7 @@ class Docker:
 
         command = self.cli(*runner_flags(name, image, project, cpu, memory, os.cpu_count()))
         try:
+            self.prepare_cache(project, image)
             return stream(command, write, watched, verified)
         finally:
             self.usage.finished(name.removeprefix("forge-"), meter)

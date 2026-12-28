@@ -54,14 +54,19 @@ export function RepoSwitcher({
   onSelect: (id: number) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [index, setIndex] = useState(0);
+  const [current, setCurrent] = useState<{ id?: number; at: number }>({
+    at: 0,
+  });
   const [style, setStyle] = useState<CSSProperties>({});
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const typed = useRef({ text: "", at: 0 });
   const id = useId();
-  // The list can get shorter while the menu is open.
-  const active = Math.min(index, Math.max(0, repos.length - 1));
+  // The list can change while the menu is open. Stay on the same repository.
+  const same = repos.findIndex((r) => r.id === current.id);
+  const active =
+    same < 0 ? Math.min(current.at, Math.max(0, repos.length - 1)) : same;
+  const point = (at: number) => setCurrent({ id: repos[at]?.id, at });
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -91,7 +96,7 @@ export function RepoSwitcher({
   }, [open, reveal]);
 
   function show(at = repos.findIndex((r) => r.id === selected?.id)) {
-    setIndex(Math.max(0, at));
+    point(Math.max(0, at));
     setReveal((n) => n + 1);
     setOpen(true);
   }
@@ -184,7 +189,7 @@ export function RepoSwitcher({
                 aria-selected={repo.id === selected?.id}
                 data-active={i === active}
                 title={repo.name}
-                onPointerMove={() => setIndex(i)}
+                onPointerMove={() => point(i)}
                 onClick={() => choose(i)}
               >
                 <span>{repo.name}</span>

@@ -86,6 +86,23 @@ it("finds a repository by typing its owner or its name", async () => {
   expect(active()).toBe("acme/api");
 });
 
+it("stays on the same repository when the list changes", async () => {
+  const onSelect = vi.fn();
+  const menu = (items: typeof repos) => (
+    <RepoSwitcher repos={items} selected={repos[0]} onSelect={onSelect} />
+  );
+  const { rerender } = render(menu(repos));
+  const user = userEvent.setup();
+  await user.tab();
+  await user.keyboard("{Enter}{ArrowDown}{ArrowDown}");
+  rerender(menu([{ id: 9, name: "acme/new" }, ...repos]));
+  expect(document.querySelector('[data-active="true"]')).toHaveTextContent(
+    "beta/tools",
+  );
+  await user.keyboard("{Enter}");
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(3);
+});
+
 it("closes when something else is used", async () => {
   const { box, user, onSelect } = setup();
   await user.click(box);
