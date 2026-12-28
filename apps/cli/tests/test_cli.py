@@ -293,3 +293,40 @@ def test_installer_never_upgrades_a_running_docker():
     assert not any(re.search(pattern, line) for line in allowed)
     # The check has to run before the real installation.
     assert script.index('<<<"$changes"') < script.index('  apt-get install "${safe[@]}" "${missing')
+
+
+def test_the_runner_disk_really_holds_its_space(tmp_path):
+    """Formatting used to hand the reserved blocks straight back to the host."""
+    script = str(cli.REMOTE / "install.sh")
+    functions = "\n".join(
+        subprocess.run(
+            ["sed", "-n", f"/^{name}() {{/,/^}}/p", script],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for name in ("create_image", "hold_space")
+    )
+    size = 64 * 1024 * 1024
+
+    def run(action, reserve=0):
+        subprocess.run(
+            ["bash", "-euc", f"say() {{ :; }}\n{functions}\n{action}"],
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "RESERVE": str(reserve)},
+            check=True,
+        )
+
+    image = tmp_path / "new.img"
+    run(f"create_image {image} 64M")
+    assert image.stat().st_blocks * 512 >= size
+
+    old = tmp_path / "old.img"
+    with old.open("wb") as file:
+        file.write(b"kept")
+        file.truncate(size)
+    run(f"hold_space {old}", reserve=10**12)
+    assert old.stat().st_blocks * 512 < size
+    run(f"hold_space {old}")
+    assert old.stat().st_blocks * 512 >= size
+    assert old.stat().st_size == size
+    assert old.read_bytes()[:4] == b"kept"
