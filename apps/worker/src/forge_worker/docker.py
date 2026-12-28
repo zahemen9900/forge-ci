@@ -102,6 +102,8 @@ def flags(job: Job) -> list[str]:
 
 
 CACHE_LABEL = "org.forge-ci.cache=v1"
+# Share downloads only. Tools from `setup-*` actions stay in the job, because packages are
+# installed into them and a later job could pass with a dependency it never declared.
 CACHE_ENV = {
     "npm_config_cache": "npm",
     "npm_config_store_dir": "pnpm",
@@ -109,8 +111,6 @@ CACHE_ENV = {
     "PIP_CACHE_DIR": "pip",
     "UV_CACHE_DIR": "uv",
     "GOMODCACHE": "go",
-    "RUNNER_TOOL_CACHE": "tools",
-    "AGENT_TOOLSDIRECTORY": "tools",
     "PLAYWRIGHT_BROWSERS_PATH": "playwright",
 }
 # These tools keep credentials beside their downloads, so share only the downloads.

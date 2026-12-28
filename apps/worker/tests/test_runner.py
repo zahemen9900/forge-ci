@@ -99,6 +99,12 @@ def test_configuration_is_not_an_argument() -> None:
         assert banned not in text
 
 
+def test_installed_packages_are_not_shared_between_jobs() -> None:
+    args = " ".join(runner_flags("forge-x", "image", 11, 2, 4096))
+    assert "PIP_CACHE_DIR=/cache/pip" in args
+    assert "TOOL_CACHE" not in args and "TOOLSDIRECTORY" not in args
+
+
 def test_secret_is_sent_only_after_verification() -> None:
     seen: list[bytes] = []
     echo = [sys.executable, "-c", "print(input())"]
