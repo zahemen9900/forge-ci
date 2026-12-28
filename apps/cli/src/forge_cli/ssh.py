@@ -1,11 +1,13 @@
 """Use the system ssh client so existing keys, agents and host checks apply."""
 
+import contextlib
 import getpass
 import json
 import os
 import re
 import shlex
 import subprocess
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -51,7 +53,7 @@ class Server:
         try:
             return cls(**json.loads(config_path().read_text()))
         except (OSError, ValueError, TypeError):
-            raise Failure("No VPS is connected yet. Run: forge connect user@host") from None
+            raise Failure("No VPS is connected yet. Run: forge") from None
 
     def ssh(self, *options: str) -> list[str]:
         command = ["ssh", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=15", *options]
@@ -61,8 +63,48 @@ class Server:
             command += ["-i", self.identity]
         return [*command, "--", self.target]
 
-    def run(self, *command: str, data: bytes = b"", show: bool = False) -> str:
+    def reach(self) -> str:
+        """Try to log in with a key. Return why it failed, or nothing."""
+        # ssh still asks about a new host or a locked key, because it uses the terminal directly.
+        keys_only = ("PasswordAuthentication=no", "KbdInteractiveAuthentication=no")
+        options = [part for option in keys_only for part in ("-o", option)]
+        result = subprocess.run(
+            [*self.ssh(*options), "true"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return ""
+        lines = result.stderr.decode(errors="replace").strip().splitlines()
+        return lines[-1] if lines else "The server did not answer."
+
+    def follow(self, command: list[str], data: bytes, each: Callable[[str], None]) -> None:
+        with subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        ) as process:
+            assert process.stdin and process.stdout  # nosec B101
+            with contextlib.suppress(BrokenPipeError):
+                process.stdin.write(data)
+                process.stdin.close()
+            for line in process.stdout:
+                each(line.decode(errors="replace").rstrip())
+        if process.returncode == 255:
+            raise Disconnected("Could not connect over SSH.")
+        if process.returncode:
+            raise Failure("The command on the VPS failed. See the output above.")
+
+    def run(
+        self,
+        *command: str,
+        data: bytes = b"",
+        show: bool = False,
+        each: Callable[[str], None] | None = None,
+    ) -> str:
         """Send one quoted command. Output streams live when it is meant for the owner."""
+        if each:
+            self.follow([*self.ssh(), shlex.join(command)], data, each)
+            return ""
         result = subprocess.run(
             [*self.ssh(), shlex.join(command)],
             input=data,
@@ -77,7 +119,27 @@ class Server:
             raise Failure(detail or "The command on the VPS failed. See the output above.")
         return (result.stdout or b"").decode()
 
-    def sudo(self, *command: str, data: bytes = b"", show: bool = False) -> str:
+    def unlock(self) -> None:
+        """Check the sudo password before any work starts. Allow for a typing mistake."""
+        for attempt in range(3):
+            try:
+                self.sudo("true")
+                return
+            except Disconnected:
+                raise
+            except Failure:
+                if self.password is None or attempt == 2:
+                    raise Failure(f"sudo did not accept you on {self.target}.") from None
+                print("That password was not accepted. Try again.")
+                self.prompted, self.password = False, None
+
+    def sudo(
+        self,
+        *command: str,
+        data: bytes = b"",
+        show: bool = False,
+        each: Callable[[str], None] | None = None,
+    ) -> str:
         if not self.prompted:
             self.prompted = True
             probe = subprocess.run(
@@ -88,7 +150,7 @@ class Server:
             if probe.returncode:
                 self.password = getpass.getpass(f"sudo password for {self.target}: ")
         if self.password is None:
-            return self.run("sudo", "-n", *command, data=data, show=show)
+            return self.run("sudo", "-n", *command, data=data, show=show, each=each)
         # -k ignores cached access, so sudo always consumes exactly the first line.
         return self.run(
             "sudo",
@@ -99,4 +161,5 @@ class Server:
             *command,
             data=self.password.encode() + b"\n" + data,
             show=show,
+            each=each,
         )

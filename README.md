@@ -17,11 +17,10 @@ Install one command on your computer and point it at your VPS. Then change `runs
 ## Set it up
 
 ```sh
-forge check me@my-vps      # read-only: shows what CI would be allowed to use
-forge connect me@my-vps    # shows the plan, asks, then installs
-forge github               # creates your own private GitHub App in the browser
-forge open                 # opens the dashboard on your computer
+forge
 ```
+
+It asks how you log in to your VPS, shows what CI would be allowed to use, installs after you agree, connects GitHub in your browser and opens the dashboard. Paste an address or your whole `ssh` command. Run `forge` again to see the commands you need day to day.
 
 Then change one line in a workflow:
 
@@ -33,12 +32,14 @@ Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm
 
 | Command | What it does |
 |---|---|
+| `forge open` | Open the dashboard on your computer |
+| `forge setup` | Go through setup again to upgrade, change limits or use another VPS |
 | `forge repos` | Refresh the list after you change the app's repositories on GitHub |
 | `forge status` | Show services and recent messages |
 | `forge host cloudflare` or `forge host vercel` | Prepare a [hosted dashboard](docs/hosting.md) with GitHub sign-in |
 | `forge uninstall` | Remove Forge CI. Add `--purge` to delete history and credentials too. |
 
-`forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. The runner disk keeps its first size.
+For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --yes` installs without questions, and `forge github` connects GitHub. `forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. The runner disk keeps its first size.
 
 ## Limits of this version
 
@@ -59,7 +60,7 @@ Use Linux, Make, rsync, uv with Python 3.12, Node 24.20.0 (see `apps/dashboard/.
 2. Run `make migrate` to create the local database.
 3. Start `make dev-api`. In a second terminal run `make dev-dashboard`.
 4. Open [Overview](http://127.0.0.1:5173). Expect **Operational** and **database: ok**.
-5. Run `make dashboard` once before using `forge connect` or `forge host` from a checkout.
+5. Run `make dashboard` once before setting up a VPS from a checkout. `uv tool install --editable .` then makes `forge` a normal command.
 
 The API reads process variables first, then an optional `.env` in the working directory.
 
