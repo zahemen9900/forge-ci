@@ -191,6 +191,29 @@ class RunnerResult(Contract):
     status: End
 
 
+# No single cache or job gets near this. It keeps sums far inside SQLite's integers.
+Bytes = Annotated[int, Field(ge=0, lt=2**48)]
+
+
+class CacheSize(Contract):
+    project: int = Field(gt=0, lt=2**63)
+    size: Bytes
+
+
+class RunnerTraffic(Contract):
+    id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+    received: Bytes
+    sent: Bytes
+
+
+class UsageReport(Contract):
+    """Sent apart from polling, so an older API that refuses it still hands out jobs."""
+
+    # Every cache on this worker, so a missing one was removed. Null means not measured.
+    caches: list[CacheSize] | None = Field(default=None, max_length=4096)
+    runners: list[RunnerTraffic] = Field(default_factory=list, max_length=100)
+
+
 class StepResult(Contract):
     name: str = Field(max_length=80)
     status: End

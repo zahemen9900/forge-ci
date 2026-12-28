@@ -8,8 +8,10 @@ import {
   useRuns,
   stamp,
   bytes,
+  day,
   terminal,
   type Scope,
+  type Storage,
   type Worker,
 } from "../../api/ci";
 
@@ -24,13 +26,61 @@ export function WorkersPage() {
   return <ProjectPage title="Workers" content={Workers} empty={empty} />;
 }
 
+function Usage({ cache, logs, artifacts, unmeasured, network }: Storage) {
+  const waiting = <span className="waiting">Not measured yet</span>;
+  // Only native pipelines keep these here.
+  const native = [
+    ["Logs", logs],
+    ["Artifacts", artifacts],
+  ] as const;
+  return (
+    <>
+      <dl>
+        <div>
+          <dt>Cache</dt>
+          <dd>{cache === null ? waiting : bytes(cache)}</dd>
+          {cache !== null && !!unmeasured && (
+            <dd className="note">
+              {unmeasured === 1 ? "1 worker has" : unmeasured + " workers have"}{" "}
+              not reported yet
+            </dd>
+          )}
+        </div>
+        {native.map(
+          ([name, size]) =>
+            size > 0 && (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{bytes(size)}</dd>
+              </div>
+            ),
+        )}
+        <div>
+          <dt>Network, last 30 days</dt>
+          {network ? (
+            <>
+              <dd>
+                {bytes(network.sent)} sent · {bytes(network.received)} received
+              </dd>
+              <dd className="note">Measured since {day(network.since)}</dd>
+            </>
+          ) : (
+            <dd>{waiting}</dd>
+          )}
+        </div>
+      </dl>
+      <p>
+        The cache holds downloads and builds that make the next job faster.
+        GitHub keeps the logs and artifacts of Actions jobs.
+      </p>
+    </>
+  );
+}
+
 function Workers(scope: Scope) {
   const query = "?project_id=" + scope.project.id;
   const workers = useRead<Worker[]>(scope, "workers" + query);
-  const storage = useRead<{ logs: number; artifacts: number; cache: number }>(
-    scope,
-    "storage" + query,
-  );
+  const storage = useRead<Storage>(scope, "storage" + query);
   const runs = useRuns(scope);
   const action = useAction(scope);
   const jobs = runs.isError
@@ -56,28 +106,7 @@ function Workers(scope: Scope) {
         ) : storage.isPending ? (
           <p role="status">Loading storage…</p>
         ) : (
-          Object.entries(storage.data).map(([key, value]) => (
-            <div key={key}>
-              <small>{key}</small>
-              <div className="usage">
-                <span
-                  style={{
-                    width:
-                      (100 * value) /
-                        Math.max(
-                          1,
-                          Object.values(storage.data).reduce(
-                            (sum, n) => sum + n,
-                            0,
-                          ),
-                        ) +
-                      "%",
-                  }}
-                />
-              </div>
-              {bytes(value)}
-            </div>
-          ))
+          <Usage {...storage.data} />
         )}
       </section>
       {runs.isError && <p role="alert">Unable to load current jobs.</p>}

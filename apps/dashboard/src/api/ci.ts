@@ -49,6 +49,15 @@ export type Worker = {
   free_mb: number;
 };
 
+export type Storage = {
+  logs: number;
+  artifacts: number;
+  // Null until a worker has measured. An older API leaves out the last two.
+  cache: number | null;
+  unmeasured?: number;
+  network?: { received: number; sent: number; since: number } | null;
+};
+
 export type ActionsJob = {
   run_id?: number;
   event?: string;
@@ -105,6 +114,11 @@ export const terminal = (status: string) =>
   ].includes(status);
 export const stamp = (seconds: number) =>
   new Date(seconds * 1000).toLocaleString();
+export const day = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+  });
 export const bytes = (value: number) => {
   const i = Math.min(3, Math.max(0, Math.floor(Math.log2(value) / 10)));
   return (

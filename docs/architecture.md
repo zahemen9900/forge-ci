@@ -28,6 +28,10 @@ The API also contains its own pipeline engine with approvals, dependencies, retr
 
 SQLite in WAL mode holds state. Use one API process per database. Migrations are explicit and run before the API starts. Native job logs and artifacts are files beside the database with size limits and retention. Docker data, workspaces and dependency caches live on a separate fixed-size filesystem, so a job cannot fill the host disk.
 
+GitHub keeps the logs and artifacts of Actions jobs. What a repository stores on a worker is its cache volume. The files belong to the container's accounts, so the worker asks its Docker daemon to add up their sizes. It does this in the background at start-up and after jobs, when no job is waiting. The answer is the sum of file sizes, and many small files take more disk than that.
+
+For network use, the worker reads the counters of the job container's own network interface until the container stops. They include everything the job sends and receives, such as checkouts, packages and log uploads. They leave out image downloads, the worker's own requests and up to the last fifth of a second. SQLite keeps the sizes per worker and the network use per runner, for 30 days.
+
 ## GitHub
 
 The App's private key stays with the API account. An app that any account can install carries a list of approved accounts, and the API refuses to load a repository outside it. Tokens are short-lived. A token that can read jobs or add a runner is limited to one repository. The listing token covers the installation but can read metadata only. Pull requests are read by polling. Signed webhooks are supported but optional. See the [GitHub guide](github-app.md).

@@ -6,7 +6,13 @@ import time
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from forge_contracts.jobs import Registration, RunnerGrant, RunnerPoll, RunnerResult
+from forge_contracts.jobs import (
+    Registration,
+    RunnerGrant,
+    RunnerPoll,
+    RunnerResult,
+    UsageReport,
+)
 from sqlalchemy import Connection, text
 
 from forge_ci.github.auth import access, config
@@ -108,6 +114,31 @@ def finish(request: Request, rid: str, body: RunnerResult) -> dict[str, bool]:
     # Wake the poller just after the next whole-second tick so seen > max(ended) passes
     # immediately for the next queued job instead of waiting a full 10-second poll cycle.
     request.app.state.wake_actions(1.05)
+    return OK
+
+
+@router.post(PREFIX + "/usage")
+def usage(request: Request, body: UsageReport) -> dict[str, bool]:
+    w = identify(request)
+    known = {p.id for p in config(request).projects}
+    with transaction(request.app.state.engine) as db:
+        if body.caches is not None:
+            db.execute(
+                text("UPDATE workers SET measured=:now WHERE id=:w AND project=0"),
+                dict(now=int(time.time()), w=w.id),
+            )
+            db.execute(text("DELETE FROM cache_usage WHERE worker=:w"), dict(w=w.id))
+            for c in body.caches:
+                if c.project in known:
+                    db.execute(
+                        text("INSERT OR REPLACE INTO cache_usage VALUES(:w,:p,:s)"),
+                        dict(w=w.id, p=c.project, s=c.size),
+                    )
+        for r in body.runners:
+            db.execute(
+                text("UPDATE runners SET received=:r,sent=:s WHERE id=:id AND worker=:w"),
+                dict(r=r.received, s=r.sent, id=r.id, w=w.id),
+            )
     return OK
 
 
