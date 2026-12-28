@@ -243,6 +243,19 @@ def test_budget_is_a_top_level_slice_that_the_worker_checks():
     assert '"/sys/fs/cgroup/forgeci.slice"' in limits.read_text()
 
 
+@pytest.mark.parametrize(("answer", "step"), [("no\n", "forge github"), ("yes\n", "forge open")])
+def test_connect_names_the_right_next_step(monkeypatch, capsys, answer, step):
+    monkeypatch.setattr(cli, "check", lambda *_: {"installed": "yes"})
+    monkeypatch.setattr(cli, "bundle", lambda: b"")
+    monkeypatch.setattr(cli, "install", lambda *_: None)
+    monkeypatch.setattr(Server, "run", lambda *_, **__: "/x\n")
+    monkeypatch.setattr(Server, "save", lambda _: None)
+    monkeypatch.setattr(Server, "sudo", lambda *_, **__: answer)
+    monkeypatch.setattr("sys.argv", ["forge", "connect", "me@vps", "--yes"])
+    cli.main()
+    assert capsys.readouterr().out.rstrip().endswith(step)
+
+
 def test_install_reattaches_after_a_lost_connection(monkeypatch, capsys):
     calls = []
 

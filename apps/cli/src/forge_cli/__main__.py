@@ -146,7 +146,11 @@ It will not restart other services or open any port.
     folder = server.run("sh", "-c", unpack, data=package).strip()
     install(server, folder + "/install.sh", options)
     server.save()
-    print("\nYour VPS is ready. Next, connect GitHub:\n  forge github")
+    probe = "test -e /etc/forge-ci/github.env && echo yes || echo no"
+    if server.sudo("sh", "-c", probe).strip() == "yes":
+        print("\nYour VPS is ready and still connected to GitHub.\n  forge open")
+    else:
+        print("\nYour VPS is ready. Next, connect GitHub:\n  forge github")
 
 
 def refresh(server: Server) -> list[dict[str, object]]:
