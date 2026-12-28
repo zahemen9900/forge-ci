@@ -38,6 +38,8 @@ class SigningApp(BaseModel, extra="forbid"):
     app_id: PositiveInt
     private_key: Path | None = None
     account: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,64}$")
+    # The name above can change on GitHub. Older versions did not save this number.
+    account_id: PositiveInt | None = None
     install_url: str | None = Field(
         default=None, pattern=r"^https://github[.]com/apps/[A-Za-z0-9_-]+/installations/new$"
     )

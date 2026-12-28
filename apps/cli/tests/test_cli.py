@@ -121,6 +121,7 @@ def test_manifest_flow_requires_state_and_keeps_only_needed_secrets():
             exchange(http, "../users/x", None)
         value = exchange(http, "good", "sam")
     assert value["admin"] == {"id": 7, "login": "sam"} and "owner" not in value
+    assert (value["account"], value["account_id"]) == ("acme", 9)
 
 
 def test_permissions_match_what_the_api_requests():
@@ -326,7 +327,7 @@ def test_connecting_organization_preserves_personal_repos(tmp_path, monkeypatch)
 
     def remote(req):
         number = int(req.headers["authorization"].split()[1])
-        owner = {"id": number + 100}
+        owner = {"id": number + 100, "login": "sam" if number == 5 else "team"}
         if req.url.path == "/app":
             return httpx.Response(200, json={"id": number, "owner": owner})
         if req.url.path == "/app/installations":

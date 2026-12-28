@@ -60,7 +60,12 @@ def configure(raw: dict[str, Any], etc: Path) -> str:
     url = label(raw["html_url"]) + "/installations/new"
     extra = (etc / "github.env").exists()
     key = etc / (f"github-app-{number}.pem" if extra else "github-app.pem")
-    app = dict(app_id=number, private_key=str(key), account=raw.get("account"), install_url=url)
+    app: dict[str, Any] = dict(
+        app_id=number, private_key=str(key), account=raw.get("account"), install_url=url
+    )
+    # An older command does not send the number.
+    if raw.get("account_id") is not None:
+        app["account_id"] = positive(raw["account_id"])
     credentials = dict(client_id=label(raw["client_id"]), client_secret=label(raw["client_secret"]))
     if raw.get("shared"):
         app |= credentials | {"approved": []}
@@ -75,8 +80,11 @@ def configure(raw: dict[str, Any], etc: Path) -> str:
         if raw.get("shared"):
             if any(a.approved is not None for a in primary.apps):
                 raise Refused("Forge CI already has an app for all your accounts.")
-        elif str(app["account"]).lower() in connected(primary):
-            raise Refused("This account is already connected.")
+        elif connected(primary, app.get("account_id"), app["account"]):
+            raise Refused(
+                "This account is already connected. You can delete the app you just created on "
+                "GitHub. If the account has a new name, run: forge repos"
+            )
         cfg.setdefault("additional_apps", []).append(app)
     else:
         cfg = dict(
@@ -92,9 +100,20 @@ def configure(raw: dict[str, Any], etc: Path) -> str:
     return url
 
 
-def connected(cfg: GitHub) -> set[str]:
-    names = [a.account for a in cfg.apps if a.approved is None and a.account]
-    return {n.lower() for n in names + [v.login for a in cfg.apps for v in a.approved or []]}
+def connected(cfg: GitHub, number: int | None, name: str | None) -> bool:
+    """Numbers decide. Names can change, so they count only where a number is missing."""
+    saved: list[tuple[int | None, str | None]] = []
+    for app in cfg.apps:
+        if app.approved is not None:
+            saved += [(a.account, a.login) for a in app.approved]
+        else:
+            enabled = (p.account for p in cfg.projects if cfg.signing_app(p) is app)
+            saved.append((app.account_id or next(enabled, None), app.account))
+    wanted = (name or "").lower()
+    return any(
+        known == number if known and number else wanted != "" and (login or "").lower() == wanted
+        for known, login in saved
+    )
 
 
 def bearer(value: str) -> dict[str, str]:
@@ -193,10 +212,10 @@ def installations(http: httpx.Client, raw: dict[str, Any], etc: Path) -> list[di
             installation=positive(i["id"]),
             login=label(i["account"]["login"]),
             personal=i["account"]["id"] == cfg.owner,
-            state="separate"
-            if i["account"]["id"] in own
-            else "approved"
+            state="approved"
             if (i["account"]["id"], i["id"]) in known
+            else "separate"
+            if i["account"]["id"] in own
             else "new",
         )
         for i in items
@@ -232,8 +251,28 @@ def approve(http: httpx.Client, numbers: list[Any], etc: Path) -> list[dict[str,
 
 
 def record(raw: dict[str, Any], app: SigningApp, approved: list[Approval]) -> None:
-    entry = next(a for a in [raw, *raw.get("additional_apps", [])] if a["app_id"] == app.app_id)
-    entry["approved"] = [a.model_dump() for a in approved]
+    entry(raw, app)["approved"] = [a.model_dump() for a in approved]
+
+
+def entry(raw: dict[str, Any], app: SigningApp) -> dict[str, Any]:
+    apps: list[dict[str, Any]] = [raw, *raw.get("additional_apps", [])]
+    return next(a for a in apps if a["app_id"] == app.app_id)
+
+
+def remember(raw: dict[str, Any], app: SigningApp, chosen: list[dict[str, Any]]) -> None:
+    """Keep the accounts that are still installed, under the names they have now."""
+    if app.approved is not None:
+        names = {i["id"]: i["account"]["login"] for i in chosen}
+        kept = [a for a in app.approved if a.installation in names]
+        for approval in kept:
+            approval.login = names[approval.installation]
+        record(raw, app, kept)
+    elif chosen:
+        account = chosen[0]["account"]
+        saved = entry(raw, app)
+        saved["account_id"] = positive(account["id"])
+        if app.account:
+            saved["account"] = label(account["login"])
 
 
 def pages(http: httpx.Client, url: str, auth: str, field: str | None = None) -> list[Any]:
@@ -267,17 +306,19 @@ def trusted(http: httpx.Client, app: SigningApp, signer: str) -> list[dict[str, 
 
 
 def repositories(http: httpx.Client, etc: Path) -> list[dict[str, Any]]:
-    """Match the enabled projects to what the owner selected on GitHub."""
+    """Match the enabled projects to what the owner selected on GitHub.
+
+    An account can be connected twice. The connection added first then keeps the repository.
+    """
     cfg = load(etc)
     github = GitHub.model_validate(cfg)
     known = {p["id"]: p for p in cfg["projects"]}
     found, projects = [], []
+    seen: set[int] = set()
     for app in github.apps:
         signer = app_jwt(app)
         chosen = trusted(http, app, signer)
-        if app.approved is not None:
-            current = {i["id"] for i in chosen}
-            record(cfg, app, [a for a in app.approved if a.installation in current])
+        remember(cfg, app, chosen)
         for installation in chosen:
             if installation.get("suspended_at"):
                 continue
@@ -291,12 +332,13 @@ def repositories(http: httpx.Client, etc: Path) -> list[dict[str, Any]]:
             )["token"]
             for repo in pages(http, API + "/installation/repositories", token, "repositories"):
                 account = positive(installation["account"]["id"])
-                if positive(repo["owner"]["id"]) != account:
+                uid = positive(repo["id"])
+                if positive(repo["owner"]["id"]) != account or uid in seen:
                     continue
+                seen.add(uid)
                 private = repo["private"] is True
                 found.append(dict(name=label(repo["full_name"]), private=private))
                 if private:
-                    uid = positive(repo["id"])
                     previous = known.get(uid, {})
                     if (
                         previous.get("app_id", github.app_id) != app.app_id
