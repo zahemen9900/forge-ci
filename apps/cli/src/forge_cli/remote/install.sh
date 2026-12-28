@@ -36,6 +36,10 @@ clamp() {
   echo "$v"
 }
 
+saved() {
+  sed -n "s/^$1=\([0-9]\{1,9\}\).*/\1/p" "$2" 2>/dev/null | head -n 1 || true
+}
+
 facts() {
   . /etc/os-release
   OS="$ID $VERSION_ID"
@@ -46,6 +50,18 @@ facts() {
   read -r DISK FREE < <(df -Pm /var/lib | awk 'NR==2{print $2, $4}')
   INSTALLED=no
   [ ! -e "$IMAGE" ] || INSTALLED=yes
+  if [ "$INSTALLED" = yes ]; then
+    # Keep the limits in use, unless this server became too small for them.
+    local cpu memory
+    cpu=$(saved CPUQuota "$UNITS/forgeci.slice")
+    memory=$(saved MemoryMax "$UNITS/forgeci.slice")
+    cpu=$((${cpu:-0} / 100))
+    if ((cpu == 1 || (cpu > 1 && cpu <= CPUS / 2))); then CPU=${CPU:-$cpu}; fi
+    if ((${memory:-0} >= 900 && memory <= RAM / 2)); then MEMORY=${MEMORY:-$memory}; fi
+    RESERVE=${RESERVE:-$(saved FORGE_WORKER_DISK_RESERVE_MB "$ETC/worker.env")}
+    # The runner disk keeps its first size.
+    STORE_GB=$(($(stat -c %s "$IMAGE") / 1073741824))
+  fi
   MEMORY=${MEMORY:-$(clamp $((RAM / 3)) 1024 8192)}
   CPU=${CPU:-$(clamp $((CPUS / 2)) 1 64)}
   STORE_GB=${STORE_GB:-$(clamp $((FREE / 5120)) 12 60)}

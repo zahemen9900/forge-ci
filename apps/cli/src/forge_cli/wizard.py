@@ -126,7 +126,12 @@ def limits(check: Callable[[list[str]], dict[str, str]]) -> tuple[dict[str, str]
     while not ui.yes("Use these limits?"):
         cpus = ui.ask("Processor cores", number(1), found["budget_cpus"])
         memory = ui.ask("Memory in MiB", number(256), found["budget_memory_mb"])
-        disk = ui.ask("Disk for CI in GiB", number(1), found["budget_disk_gb"])
+        disk = []
+        if found["installed"] == "yes":
+            ui.note(f"The CI disk keeps its size, {found['budget_disk_gb']} GiB.")
+        else:
+            size = ui.ask("Disk for CI in GiB", number(1), found["budget_disk_gb"])
+            disk = [f"--disk-gb={size}"]
         free = ui.ask(
             "Pause CI when less than this many GiB of disk is free",
             number(1),
@@ -135,7 +140,7 @@ def limits(check: Callable[[list[str]], dict[str, str]]) -> tuple[dict[str, str]
         changed = [
             f"--cpus={cpus}",
             f"--memory-mb={memory}",
-            f"--disk-gb={disk}",
+            *disk,
             f"--reserve-mb={free * 1024}",
         ]
         try:
