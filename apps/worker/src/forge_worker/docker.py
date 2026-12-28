@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import selectors
@@ -130,7 +131,7 @@ RUNNER_PIDS = 4096
 # As an argument it would show in the host's process list to every local account.
 RUNNER_START = (
     "read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG"
-    " && exec /home/runner/run.sh"
+    ' && exec taskset --cpu-list "$0" /home/runner/run.sh'
 )
 
 
@@ -167,6 +168,10 @@ def runner_flags(name: str, image: str, project: int, cpu: float, memory: int) -
         image,
         "-c",
         RUNNER_START,
+        # Programs count the CPUs they see. With more than the limit allows, their threads
+        # compete and numeric work takes several times longer. Rootless Docker ignores
+        # --cpuset-cpus here, because it looks for support outside our slice.
+        f"0-{math.ceil(cpu) - 1}",
     ]
 
 

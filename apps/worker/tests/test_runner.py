@@ -93,10 +93,16 @@ def test_systemd_sees_the_real_state(
 
 def test_configuration_is_not_an_argument() -> None:
     args = runner_flags("forge-x", "image", 11, 2, 4096)
-    assert args[-1] == RUNNER_START and "--memory-swap=4096m" in args
+    assert args[-2] == RUNNER_START and "--memory-swap=4096m" in args
     text = " ".join(args)
     for banned in ("--privileged", "docker.sock", "SYS_ADMIN", "NET_RAW", "NET_ADMIN", "--device"):
         assert banned not in text
+
+
+@pytest.mark.parametrize(("cpu", "seen"), [(2, "0-1"), (1.5, "0-1"), (0.5, "0-0")])
+def test_job_sees_only_the_cpus_it_may_use(cpu: float, seen: str) -> None:
+    args = runner_flags("forge-x", "image", 11, cpu, 4096)
+    assert f"--cpus={cpu}" in args and args[-2:] == [RUNNER_START, seen]
 
 
 def test_installed_packages_are_not_shared_between_jobs() -> None:
@@ -158,15 +164,15 @@ def test_job_waits_for_limits_and_never_starts_without_them(
 
 def test_start_script_reads_long_configuration(tmp_path: Path) -> None:
     fake = tmp_path / "run.sh"
-    fake.write_text('#!/bin/sh\nprintf %s "$#$ACTIONS_RUNNER_INPUT_JITCONFIG"\n')
+    fake.write_text('#!/bin/sh\nprintf %s "$#$(nproc)$ACTIONS_RUNNER_INPUT_JITCONFIG"\n')
     fake.chmod(0o755)
     script = RUNNER_START.replace("/home/runner/run.sh", str(fake))
     config = "a" * 60000
     result = subprocess.run(
-        ["/bin/sh", "-c", script], input=config + "\n", text=True, capture_output=True
+        ["/bin/sh", "-c", script, "0-0"], input=config + "\n", text=True, capture_output=True
     )
     # No arguments: those are visible to every account on the host.
-    assert result.stdout == "0" + config
+    assert result.stdout == "01" + config
 
 
 @pytest.mark.parametrize(("available", "busy"), [(9000, False), (4000, True)])

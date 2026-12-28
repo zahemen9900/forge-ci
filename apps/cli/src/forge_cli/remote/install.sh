@@ -283,9 +283,19 @@ rootless() {
   as_runner tee "$STORE/home/.config/docker/daemon.json" >/dev/null <<JSON
 {"data-root": "$STORE/docker", "exec-opts": ["native.cgroupdriver=systemd"], "log-driver": "none"}
 JSON
+  # systemd turns the CPU controller off when no container needs it, and on again for the
+  # next one. That can clear a limit it has just set. This empty slice keeps it on.
+  as_runner tee "$units/user-forge.slice" >/dev/null <<UNIT
+[Unit]
+Description=Keeps CPU limits available to Forge CI containers
+[Slice]
+CPUWeight=100
+UNIT
   as_runner tee "$units/docker.service" >/dev/null <<UNIT
 [Unit]
 Description=Rootless Docker for Forge CI
+Requires=user-forge.slice
+After=user-forge.slice
 [Service]
 Environment=PATH=$OPT/shim:/usr/bin:/sbin:/usr/sbin:/bin
 ExecStart=/usr/bin/dockerd-rootless.sh
