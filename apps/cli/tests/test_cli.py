@@ -1,8 +1,13 @@
 import argparse
+import base64
+import hashlib
+import io
 import json
 import re
 import subprocess
 import threading
+import zipfile
+from importlib.metadata import Distribution
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -427,3 +432,52 @@ echo "$CPU $MEMORY $STORE_GB $RESERVE"
     assert facts(cpus=4)[0] == "2"
     (tmp_path / "forgeci.slice").write_text("MemoryMax=99999999M\n")
     assert facts()[:2] == suggested[:2]
+
+
+def installed(folder, **changed):
+    """A package folder as an installer leaves it."""
+    info = "forge_ci-9.8.7.dist-info"
+    files = {
+        "forge_ci/admin.py": b"code",
+        "forge_ci/static/index.html": b"<p>",
+        f"{info}/METADATA": b"Metadata-Version: 2.4\nName: forge-ci\nVersion: 9.8.7\n",
+        f"{info}/WHEEL": b"Wheel-Version: 1.0\n",
+        f"{info}/licenses/LICENSE": b"MIT",
+        f"{info}/direct_url.json": b'{"url": "file:///home/someone"}',
+        "forge_ci/__pycache__/admin.pyc": b"compiled",
+        "other/secret.py": b"not ours",
+    }
+    lines = ["../../bin/forge,,", f"{info}/RECORD,,"]
+    for name, content in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(changed.get(path.stem, content))
+        digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).decode().rstrip("=")
+        lines.append(f"{name},sha256={digest},{len(content)}")
+    (folder / info / "RECORD").write_text("\n".join(lines))
+    return Distribution.at(folder / info)
+
+
+def test_the_vps_gets_the_installed_files_and_nothing_else(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "distribution", lambda _: installed(tmp_path))
+    monkeypatch.setattr(httpx, "get", lambda *_, **__: pytest.fail("downloaded something"))
+    name, content = cli.repack()
+    assert name == "forge_ci-9.8.7-py3-none-any.whl"
+    with zipfile.ZipFile(io.BytesIO(content)) as wheel:
+        info = "forge_ci-9.8.7.dist-info"
+        assert sorted(wheel.namelist()) == [
+            f"{info}/METADATA",
+            f"{info}/RECORD",
+            f"{info}/WHEEL",
+            f"{info}/licenses/LICENSE",
+            "forge_ci/admin.py",
+            "forge_ci/static/index.html",
+        ]
+        record = wheel.read(f"{info}/RECORD").decode()
+    assert len(record.splitlines()) == 6 and "someone" not in record
+
+
+def test_changed_files_are_not_sent_to_the_vps(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "distribution", lambda _: installed(tmp_path, admin=b"edited"))
+    with pytest.raises(Failure, match="Reinstall"):
+        cli.repack()
