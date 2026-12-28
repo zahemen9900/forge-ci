@@ -183,11 +183,9 @@ function Logs({
         <p role="alert">
           Unable to load logs. Refresh or check access on GitHub.
         </p>
-      ) : result.isPending ? (
-        <p role="status">
-          {step ? "Loading step logs…" : "Loading steps and logs…"}
-        </p>
-      ) : data?.log_state === "available" ? (
+      ) : result.isPending && !step ? (
+        <p role="status">Loading steps and logs…</p>
+      ) : result.isPending || data?.log_state === "available" ? (
         <>
           <div className="output-tools">
             <input
@@ -202,14 +200,20 @@ function Logs({
               Download
             </button>
           </div>
-          {data.truncated && (
+          {data?.truncated && (
             <small>
               Showing complete lines from the first 512 KiB. Download includes
               this preview only.
             </small>
           )}
           <pre aria-label="Job log output" tabIndex={0}>
-            {matches || (query ? "No matching lines." : "No log output.")}
+            {result.isPending ? (
+              <span role="status" className="log-loading">
+                Loading step logs…
+              </span>
+            ) : (
+              matches || (query ? "No matching lines." : "No log output.")
+            )}
           </pre>
         </>
       ) : (

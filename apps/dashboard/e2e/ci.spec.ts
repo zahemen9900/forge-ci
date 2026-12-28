@@ -372,8 +372,13 @@ test("Actions steps expand inline and collapse back to the job log", async ({
       },
     }),
   );
-  await page.route("**/projects/11/actions/1*", (route) => {
+  let release!: () => void;
+  const response = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/projects/11/actions/1*", async (route) => {
     const step = new URL(route.request().url()).searchParams.get("step");
+    if (step === "1") await response;
     return route.fulfill({
       json: {
         steps: ["Set up job", "Checkout"].map((name, i) => ({
@@ -391,7 +396,12 @@ test("Actions steps expand inline and collapse back to the job log", async ({
   const setup = page.getByRole("button", { name: /Set up job/ });
   await setup.click();
   await expect(setup).toHaveAttribute("aria-expanded", "true");
-  await expect(setup.locator("+ div pre")).toHaveText("Output for 1");
+  const panel = setup.locator("+ div");
+  await expect(panel.getByRole("status")).toBeAttached();
+  const before = await panel.boundingBox();
+  release();
+  await expect(panel.locator("pre")).toHaveText("Output for 1");
+  expect(await panel.boundingBox()).toEqual(before);
   const checkout = page.getByRole("button", { name: /Checkout/ });
   await checkout.press("Enter");
   await expect(setup).toHaveAttribute("aria-expanded", "false");

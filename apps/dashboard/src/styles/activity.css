@@ -680,6 +680,17 @@ body:has(dialog[open]) {
   border-left: 2px solid var(--orange);
   display: flow-root;
 }
+.step-output button:disabled {
+  opacity: 1;
+}
+.log-loading {
+  animation: show-loading 0s 180ms backwards;
+}
+@keyframes show-loading {
+  from {
+    opacity: 0;
+  }
+}
 .step-output .log-header {
   margin-top: 10px;
 }
