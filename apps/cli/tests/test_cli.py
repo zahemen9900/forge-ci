@@ -5,6 +5,7 @@ import io
 import json
 import re
 import subprocess
+import tarfile
 import threading
 import zipfile
 from importlib.metadata import Distribution
@@ -273,6 +274,35 @@ def test_connect_names_the_right_next_step(monkeypatch, capsys, answer, step):
     monkeypatch.setattr("sys.argv", ["forge", "connect", "me@vps", "--yes"])
     cli.main()
     assert capsys.readouterr().out.rstrip().endswith(step)
+
+
+def test_an_upgrade_replaces_the_uploaded_package(monkeypatch, tmp_path):
+    """The installer takes every package in this folder, so an old one stops it."""
+
+    class Local(Server):
+        def run(self, *command, data=b"", **_):
+            return subprocess.run(
+                command, input=data, cwd=tmp_path, capture_output=True, check=True
+            ).stdout.decode()
+
+        def sudo(self, *command, **_):
+            return "yes"
+
+    def packed(version):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w:gz") as tar:
+            for name in (f"forge_ci-{version}-py3-none-any.whl", "install.sh"):
+                info = tarfile.TarInfo(name)
+                info.size = len(version)
+                tar.addfile(info, io.BytesIO(version.encode()))
+        return stream.getvalue()
+
+    monkeypatch.setattr(cli, "install", lambda *_: None)
+    for version in ("0.1.0", "0.1.1", "0.1.1"):
+        monkeypatch.setattr(cli, "bundle", lambda version=version: packed(version))
+        assert cli.deploy(Local("a@host"), [])
+        found = {f.name: f.read_text() for f in (tmp_path / cli.STAGE).iterdir()}
+        assert found == {f"forge_ci-{version}-py3-none-any.whl": version, "install.sh": version}
 
 
 def test_install_reattaches_after_a_lost_connection(monkeypatch, capsys):

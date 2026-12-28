@@ -208,7 +208,11 @@ def connect(args: argparse.Namespace) -> None:
 def deploy(server: Server, options: list[str]) -> bool:
     """Install and remember the server. Return whether GitHub is already connected."""
     package = bundle()
-    unpack = f"umask 077 && mkdir -p {STAGE} && tar -xzf - -C {STAGE} && cd {STAGE} && pwd"
+    # The installer takes every package in this folder, so remove the one from the last version.
+    unpack = (
+        f"umask 077 && mkdir -p {STAGE} && rm -f -- {STAGE}/forge_ci-*.whl"
+        f" && tar -xzf - -C {STAGE} && cd {STAGE} && pwd"
+    )
     folder = server.run("sh", "-c", unpack, data=package).strip()
     install(server, folder + "/install.sh", options)
     server.save()
