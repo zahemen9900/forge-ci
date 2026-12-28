@@ -19,7 +19,7 @@ PyPI does not reserve the name until the first release, so publish soon after th
 
 ## Every release
 
-1. Change `version` in `pyproject.toml`, run `uv lock` and merge both files into `main`. The first release already has its number, `0.1.0`.
+1. Change `version` in `pyproject.toml`, run `uv lock` and merge both files into `main`.
 2. Tag that commit and push the tag.
 
    ```sh
