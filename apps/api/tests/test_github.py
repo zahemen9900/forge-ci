@@ -466,3 +466,23 @@ def test_sign_in_lasts_seven_days(client):
         assert client.get("/api/v1/projects").status_code == 200
         db.execute(text("UPDATE sessions SET expires=:now"), {"now": int(time.time())})
     assert client.get("/api/v1/projects").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("path", "help_text"),
+    [
+        ("local?token=invalid-secret", "forge open"),
+        ("callback?error=invalid-secret", "Try signing in again"),
+    ],
+)
+def test_browser_login_errors_are_actionable_and_private(client, path, help_text):
+    url = "/api/v1/auth/" + path
+    api = client.get(url)
+    assert api.status_code in (403, 422) and api.json()["error"]
+    browser = client.get(url, headers={"Accept": "text/html,application/xhtml+xml"})
+    assert browser.status_code == api.status_code
+    assert browser.headers["content-type"].startswith("text/html")
+    assert "no-store" in browser.headers["cache-control"]
+    assert browser.headers["referrer-policy"] == "no-referrer"
+    assert "invalid-secret" not in browser.text
+    assert help_text in browser.text

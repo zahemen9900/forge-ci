@@ -59,3 +59,14 @@ export function useSession() {
     staleTime: 10000,
   });
 }
+
+export function useProjects(cacheId?: string) {
+  return useQuery({
+    queryKey: ["private", cacheId, "projects"],
+    queryFn: () => api<Project[]>("projects"),
+    enabled: !!cacheId,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 5000,
+  });
+}

@@ -5,12 +5,15 @@ from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from forge_contracts import ErrorDetail, ErrorResponse
 from starlette.exceptions import HTTPException
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, Response
+
+from ..connection import setup_screen
+from ..dashboard import HEADERS
 
 logger = logging.getLogger("uvicorn.error")
 
 
-async def error_response(request: Request, exc: Exception) -> JSONResponse:
+async def error_response(request: Request, exc: Exception) -> Response:
     request_id = request.state.request_id
     headers = {}
     details = None
@@ -45,6 +48,26 @@ async def error_response(request: Request, exc: Exception) -> JSONResponse:
     }.get(status, HTTPStatus(status).name.lower() if status in HTTPStatus else "http_error")
     if status == 500:
         message = "Internal server error"
+    # Only browser navigation to sign-in endpoints gets HTML. Never reflect
+    # query parameters, OAuth errors, tokens or exception strings into the page.
+    if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+        path = request.url.path
+        if path in {"/api/v1/auth/local", "/api/v1/auth/callback", "/api/v1/auth/github"}:
+            if path == "/api/v1/auth/local":
+                content = (
+                    "<h1>Sign-in link unavailable</h1>"
+                    "<p>Run <code>forge open</code> on your computer for a new link. "
+                    "Each link works only once.</p>"
+                )
+            else:
+                content = (
+                    "<h1>GitHub sign-in didn't finish</h1>"
+                    "<p>Check that your account has access to this Forge CI installation.</p>"
+                    '<a href="/api/v1/auth/github">Try signing in again</a>'
+                )
+            return HTMLResponse(
+                setup_screen(content), status_code=status, headers=HEADERS | headers
+            )
     body = ErrorResponse(
         error=ErrorDetail(code=code, message=message, request_id=request_id, details=details)
     )

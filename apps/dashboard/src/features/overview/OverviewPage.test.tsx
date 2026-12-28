@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
-import { OverviewPage } from "./OverviewPage";
+import { App } from "../../app/App";
 
 it("shows real worker and job state after sign-in", async () => {
   const replies: [string, unknown][] = [
@@ -21,7 +21,7 @@ it("shows real worker and job state after sign-in", async () => {
   render(
     <MemoryRouter>
       <QueryClientProvider client={new QueryClient()}>
-        <OverviewPage />
+        <App />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -41,7 +41,7 @@ it("still shows API health when the session check fails", async () => {
           new QueryClient({ defaultOptions: { queries: { retry: false } } })
         }
       >
-        <OverviewPage />
+        <App />
       </QueryClientProvider>
     </MemoryRouter>,
   );

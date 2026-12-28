@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+from forge_ci.connection import setup_screen
 
 from .ssh import Failure
 
@@ -43,16 +44,14 @@ def manifest(name: str, port: int, public: str | None) -> dict[str, Any]:
 def page(manifest_json: str, state: str, organization: str | None) -> bytes:
     owner = f"organizations/{organization}/settings" if organization else "settings"
     action = f"https://github.com/{owner}/apps/new?state={state}"
-    return f"""<!doctype html><meta charset="utf-8"><title>Forge CI</title>
-<body style="font:16px system-ui;max-width:34rem;margin:4rem auto;padding:0 1rem">
-<h1>Connect GitHub</h1>
+    return setup_screen(f"""<h1>Connect GitHub</h1>
 <p>GitHub will create a private app that only you own. It can start CI runners and read
 Actions jobs and pull requests in the repositories you choose next.</p>
 <p>GitHub requires the Administration permission to add a runner. The key stays on your VPS
 and is never given to a job.</p>
 <form method="post" action="{html.escape(action)}">
 <input type="hidden" name="manifest" value="{html.escape(manifest_json)}">
-<button style="font:inherit;padding:.6rem 1rem">Continue on GitHub</button></form>""".encode()
+<button>Continue on GitHub</button></form>""")
 
 
 class Setup(HTTPServer):
@@ -97,12 +96,22 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(state.encode(), self.server.state.encode()) and "code" in query:
                 self.server.code = query["code"][0]
                 status = 200
-                body = b"<!doctype html><p>GitHub is connected. Return to your terminal."
+                body = setup_screen(
+                    "<h1>GitHub App created</h1>"
+                    "<p>Return to your terminal to finish connecting your repositories.</p>"
+                )
             else:
-                status, body = 403, b"This link does not match the current setup."
+                status, body = (
+                    403,
+                    setup_screen(
+                        "<h1>This link does not match the current setup.</h1>"
+                        "<p>Return to your terminal and run <code>forge github</code> again.</p>"
+                    ),
+                )
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

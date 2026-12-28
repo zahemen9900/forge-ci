@@ -59,6 +59,22 @@ function Workers(scope: Scope) {
           Object.entries(storage.data).map(([key, value]) => (
             <div key={key}>
               <small>{key}</small>
+              <div className="usage">
+                <span
+                  style={{
+                    width:
+                      (100 * value) /
+                        Math.max(
+                          1,
+                          Object.values(storage.data).reduce(
+                            (sum, n) => sum + n,
+                            0,
+                          ),
+                        ) +
+                      "%",
+                  }}
+                />
+              </div>
               {bytes(value)}
             </div>
           ))

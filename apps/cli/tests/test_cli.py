@@ -93,6 +93,7 @@ def test_manifest_flow_requires_state_and_keeps_only_needed_secrets():
     thread.start()
     with httpx.Client(trust_env=False, timeout=5) as http:
         page = http.get(setup.url).text
+        assert 'rel="icon" href="data:image/svg+xml;base64,' in page
         assert "https://github.com/organizations/acme/settings/apps/new?state=" in page
         assert http.get(setup.url, headers={"Host": "evil.test"}).status_code == 400
         assert http.get(setup.url + "created?code=bad&state=wrong").status_code == 403
