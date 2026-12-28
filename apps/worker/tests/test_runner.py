@@ -214,7 +214,7 @@ def test_same_filesystem_workspace_hardlinks_and_cleans_up(tmp_path: Path) -> No
         capture_output=True,
     )
     assert result.returncode == 7
-    assert not (cache / ".work" / "forge-job1").exists()
+    assert not (cache / ".work" / "current").exists()
     assert not stale.exists()
 
 
