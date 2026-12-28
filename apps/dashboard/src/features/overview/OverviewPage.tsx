@@ -26,7 +26,15 @@ const metrics = [
   ["Failed checks", CircleX],
 ] as const;
 export function OverviewPage() {
-  return <ProjectPage title="Overview" content={Live} empty={<Waiting />} />;
+  return (
+    <ProjectPage
+      title="Overview"
+      // Outside the signed-in content, so an outage cannot hide it.
+      top={<HealthCard />}
+      content={Live}
+      empty={<Waiting />}
+    />
+  );
 }
 
 function Live(scope: Scope) {
@@ -46,7 +54,6 @@ function Live(scope: Scope) {
   const counts = ["running", "queued", "failed"];
   return (
     <>
-      <HealthCard />
       <div className="metrics">
         {metrics.map(([label, Icon], index) => (
           <section key={label}>
@@ -102,7 +109,6 @@ function Live(scope: Scope) {
 function Waiting() {
   return (
     <>
-      <HealthCard />
       <div className="metrics">
         {metrics.map(([label, Icon]) => (
           <section key={label}>

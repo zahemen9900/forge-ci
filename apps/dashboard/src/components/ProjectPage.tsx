@@ -7,12 +7,17 @@ import { EmptyState } from "./EmptyState";
 import "../styles/ci.css";
 
 type Page = { content: ComponentType<Scope>; empty: ReactNode };
-export function ProjectPage({ title, ...page }: Page & { title: string }) {
+export function ProjectPage({
+  title,
+  top,
+  ...page
+}: Page & { title: string; top?: ReactNode }) {
   const session = useSession();
   const user = session.data;
   return (
     <div className="ci">
       <h1>{title}</h1>
+      {top}
       {session.isPending ? (
         <p role="status">Checking session…</p>
       ) : session.isError ? (

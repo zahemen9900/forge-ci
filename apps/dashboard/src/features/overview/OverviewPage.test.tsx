@@ -29,3 +29,24 @@ it("shows real worker and job state after sign-in", async () => {
   expect(await screen.findByText("runs-on: [forge]")).toBeVisible();
   expect(screen.queryByText(/Awaiting data|No workers/)).toBeNull();
 });
+
+it("still shows API health when the session check fails", async () => {
+  vi.stubGlobal("fetch", async () => {
+    throw new TypeError("offline");
+  });
+  render(
+    <MemoryRouter>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <OverviewPage />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Unable to verify",
+  );
+  expect(await screen.findByText("Unreachable")).toBeVisible();
+});

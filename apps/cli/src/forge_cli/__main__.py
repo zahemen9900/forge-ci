@@ -5,6 +5,7 @@ import io
 import json
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -257,6 +258,8 @@ def uninstall(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    # Exit normally when stopped, so `forge open` closes its SSH tunnel.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     # Keep our messages in order with the output that ssh writes directly.
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(line_buffering=True)
