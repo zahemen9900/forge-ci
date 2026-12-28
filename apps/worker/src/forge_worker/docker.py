@@ -126,8 +126,12 @@ CACHE_HOME = {
 CACHE_TARGETS = {"/cache", *("/home/runner/" + path for path in CACHE_HOME)}
 RUNNER_UID = 1001
 RUNNER_PIDS = 4096
-# The configuration arrives on stdin so it never appears in a host process list.
-RUNNER_START = 'read -r config && exec /home/runner/run.sh --jitconfig "$config"'
+# The configuration arrives on stdin and the runner reads it from the environment.
+# As an argument it would show in the host's process list to every local account.
+RUNNER_START = (
+    "read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG"
+    " && exec /home/runner/run.sh"
+)
 
 
 def runner_flags(name: str, image: str, project: int, cpu: float, memory: int) -> list[str]:

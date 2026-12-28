@@ -152,14 +152,15 @@ def test_job_waits_for_limits_and_never_starts_without_them(
 
 def test_start_script_reads_long_configuration(tmp_path: Path) -> None:
     fake = tmp_path / "run.sh"
-    fake.write_text('#!/bin/sh\nprintf %s "$2"\n')
+    fake.write_text('#!/bin/sh\nprintf %s "$#$ACTIONS_RUNNER_INPUT_JITCONFIG"\n')
     fake.chmod(0o755)
     script = RUNNER_START.replace("/home/runner/run.sh", str(fake))
     config = "a" * 60000
     result = subprocess.run(
         ["/bin/sh", "-c", script], input=config + "\n", text=True, capture_output=True
     )
-    assert result.stdout == config
+    # No arguments: those are visible to every account on the host.
+    assert result.stdout == "0" + config
 
 
 @pytest.mark.parametrize(("available", "busy"), [(9000, False), (4000, True)])
