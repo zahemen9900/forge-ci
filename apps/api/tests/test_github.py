@@ -152,6 +152,31 @@ def test_retry_and_removal(client):
     assert rows(client)[0]["status"] == "removed"
 
 
+def test_limit_named_only_in_the_message():
+    import httpx
+    from forge_ci.github.provider import SyncFailure, checked
+
+    body = {"message": "You have exceeded a secondary rate limit."}
+    with pytest.raises(SyncFailure) as caught:
+        checked(httpx.Response(403, json=body))
+    assert caught.value.code == "rate_limited" and caught.value.delay >= 60
+
+
+def test_refused_repository_is_closed_but_tried_again(client):
+    """GitHub may need a moment to grant access after the app is installed."""
+    from forge_ci.github.sync import text
+
+    send(client)
+    reconcile(client, failure=404)
+    [item] = rows(client)
+    assert item["status"] == "pending" and item["failure"] == "access_denied"
+    assert not rows(client, "select active from projects where id=11")[0]["active"]
+    with client.app.state.engine.begin() as db:
+        db.execute(text("UPDATE deliveries SET due=0"))
+    assert reconcile(client)
+    assert rows(client, "select active from projects where id=11")[0]["active"]
+
+
 def test_fork(client):
     send(client)
     reconcile(client, [dict(PR, head=dict(PR["head"], repo={"id": 92}))])

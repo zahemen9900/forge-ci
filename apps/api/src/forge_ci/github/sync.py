@@ -82,7 +82,9 @@ def finish(
             return
         if failure or not project:
             code = failure.code if failure else "configuration_changed"
-            retry = code not in ("access_denied", "configuration_changed") and item["attempts"] < 5
+            # GitHub can refuse a repository for a short time after the app is installed.
+            # Access stays closed below while this is tried again.
+            retry = code != "configuration_changed" and item["attempts"] < 5
             delay = max(2 ** item["attempts"], failure.delay if failure else 0)
             db.execute(
                 text("""UPDATE deliveries SET status=:result,failure=:code,due=:next

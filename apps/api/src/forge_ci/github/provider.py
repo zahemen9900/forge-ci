@@ -1,5 +1,6 @@
 """Authoritative GitHub reads. No webhook-controlled hosts or redirects."""
 
+import logging
 import time
 from typing import Any
 
@@ -10,6 +11,7 @@ from .inbox import label, positive, sha
 from .settings import GitHub, Project
 
 API = "https://api.github.com"
+logger = logging.getLogger("uvicorn.error")
 
 
 class SyncFailure(Exception):
@@ -33,12 +35,18 @@ def checked(response: httpx.Response) -> Any:
     headers = response.headers
     if response.status_code == 429 or (
         response.status_code == 403
-        and ("retry-after" in headers or headers.get("x-ratelimit-remaining") == "0")
+        and (
+            "retry-after" in headers
+            or headers.get("x-ratelimit-remaining") == "0"
+            # A secondary limit may be named only in the message.
+            or "rate limit" in response.text.lower()
+        )
     ):
         delay = int(headers.get("retry-after", "60"))
         reset = int(headers.get("x-ratelimit-reset", "0")) - int(time.time())
         raise SyncFailure("rate_limited", max(delay, reset))
     if response.is_redirect or response.status_code in (403, 404, 422):
+        logger.warning("GitHub answered %s: %.200r", response.status_code, response.text)
         raise SyncFailure("access_denied")
     return response.raise_for_status().json()
 
