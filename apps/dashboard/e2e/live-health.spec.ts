@@ -33,7 +33,8 @@ test("installed wheel: uninitialized → migrated → offline → recovered", as
             .then((r) => r.status())
             .catch(() => 0);
         },
-        { timeout: 10000 },
+        // The first start of a new install reads every package from a cold disk.
+        { timeout: 30000 },
       )
       .toBe(200);
   }

@@ -9,7 +9,7 @@
 | Pull requests: read | Show open pull requests |
 | Metadata: read | Required by GitHub |
 
-Each token Forge CI requests covers one repository. The dashboard's pull request reads ask for pull request access only. Webhooks are off because the VPS polls. All GitHub behavior is tested against a simulated GitHub, not the real service.
+Each token Forge CI requests covers one repository. The dashboard's pull request reads ask for pull request access only. Webhooks are off because the VPS polls. The automated tests use a simulated GitHub.
 
 ## Manual configuration
 
