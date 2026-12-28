@@ -1,23 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import type { ComponentType, ReactNode } from "react";
-import { api, useSession, type Project } from "../api/github";
+import { useProjects, useSession } from "../api/github";
 import type { Scope } from "../api/ci";
 import { EmptyState } from "./EmptyState";
 import "../styles/ci.css";
 
 type Page = { content: ComponentType<Scope>; empty: ReactNode };
-export function ProjectPage({
-  title,
-  top,
-  ...page
-}: Page & { title: string; top?: ReactNode }) {
+export function ProjectPage({ title, ...page }: Page & { title: string }) {
   const session = useSession();
   const user = session.data;
   return (
     <div className="ci">
       <h1>{title}</h1>
-      {top}
       {session.isPending ? (
         <p role="status">Checking session…</p>
       ) : session.isError ? (
@@ -41,13 +35,7 @@ function Projects({
   content: Content,
 }: Page & Omit<Scope, "project">) {
   const [params, setParams] = useSearchParams();
-  const projects = useQuery({
-    queryKey: ["private", cacheId, "projects"],
-    queryFn: () => api<Project[]>("projects"),
-    gcTime: 0,
-    retry: false,
-    refetchInterval: 5000,
-  });
+  const projects = useProjects(cacheId);
   if (projects.isPending) return <p role="status">Loading repositories…</p>;
   if (projects.isError)
     return (
@@ -75,21 +63,6 @@ function Projects({
     );
   return (
     <>
-      <div className="repository">
-        Repository
-        <select
-          aria-label="Repository"
-          value={project.id}
-          onChange={(e) => setParams({ project: e.target.value })}
-        >
-          {projects.data.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <span className="role">{project.role}</span>
-      </div>
       {project.active ? (
         <Content
           key={project.id + project.role}

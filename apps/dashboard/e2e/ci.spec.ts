@@ -4,6 +4,14 @@ const sha = "3f9bc4ea".repeat(5);
 const digest = "507d1730".repeat(8);
 const created = 1798350400;
 async function fixture(page: Page) {
+  await page.route("**/health/ready", (route) =>
+    route.fulfill({
+      json: {
+        status: "ok",
+        checks: [{ name: "database", status: "ok", detail: null }],
+      },
+    }),
+  );
   const requests: { path: string; body: unknown }[] = [];
   const cursors: string[] = [];
   let mode = "active";
@@ -79,6 +87,8 @@ async function fixture(page: Page) {
         cache_id: "fixture",
         csrf: "session-only",
       });
+    if (path.endsWith("/actions"))
+      return json({ enabled: false, jobs: [], runs_on: [], failure: null });
     if (path === "projects")
       return json([
         { id: 11, name: "acme/retrieval", active: true, role: "administrator" },

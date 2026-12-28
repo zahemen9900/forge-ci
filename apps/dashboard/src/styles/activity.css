@@ -1,0 +1,632 @@
+.ci .summit,
+.ci button.summit:hover:not(:disabled) {
+  position: relative;
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 176px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 15px;
+  padding: 29px 32px;
+  text-align: left;
+  color: white;
+  background:
+    radial-gradient(ellipse at 83% 120%, #80402b 0%, transparent 58%), #1e1f22;
+}
+.summit:is(button, a):hover {
+  filter: brightness(1.09);
+  text-decoration: none;
+}
+.terrain {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 68%;
+  height: 100%;
+  mask-image: linear-gradient(90deg, transparent, black 40%);
+}
+.focus-job,
+.elapsed {
+  position: relative;
+}
+.focus-job {
+  max-width: 68%;
+  color: #e5e4e2;
+  font-weight: 450;
+  font-size: 13px;
+  text-shadow: 0 1px 5px #171719;
+}
+.focus-job strong {
+  display: block;
+  font-size: clamp(23px, 2.6vw, 30px);
+  font-weight: 580;
+  letter-spacing: -1px;
+  line-height: 1.22;
+  margin: 12px 0;
+  color: white;
+}
+.focus-job .eyebrow,
+.elapsed,
+.job-ref,
+.summary-counts,
+.identity,
+.chart-title,
+.plot,
+.job-tools,
+.job-tools label,
+.job-line,
+.inspector li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.focus-job .eyebrow {
+  color: #ffa774;
+}
+.job-ref {
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.job-ref svg,
+.job-ref code {
+  margin-left: 8px;
+}
+.elapsed {
+  align-self: flex-start;
+  font: 14px Mono;
+}
+.summary-counts {
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  border-radius: 12px;
+  margin: 16px 0 22px;
+  overflow: hidden;
+  gap: 0;
+}
+.ci .summary-counts button {
+  flex: 1;
+  justify-content: start;
+  border: 0;
+  border-radius: 0;
+  padding: 17px 23px;
+  gap: 13px;
+  color: var(--sub);
+  text-transform: capitalize;
+}
+.ci .summary-counts button + button {
+  border-left: 1px solid var(--edge);
+}
+.summary-counts strong {
+  font-size: 22px;
+  color: var(--ink);
+}
+.summary-counts button > svg {
+  margin-left: auto;
+}
+[data-state] {
+  --state: var(--sub);
+}
+[data-state="succeeded"] {
+  --state: var(--green);
+}
+[data-state="running"] {
+  --state: var(--blue);
+}
+[data-state="failed"],
+[data-state="timed_out"] {
+  --state: var(--red);
+}
+[data-state="queued"],
+[data-state="blocked"] {
+  --state: var(--amber);
+}
+.dot {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 100%;
+  color: var(--surface);
+  background: var(--state);
+  flex-shrink: 0;
+}
+.dot:is([data-state="running"], [data-state="queued"], [data-state="blocked"]) {
+  color: var(--state);
+  background: transparent;
+}
+.dot:is([data-state="running"], [data-state="queued"], [data-state="blocked"])
+  svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.3;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dot[data-state="running"] svg {
+    animation: rotate 2.3s linear infinite;
+  }
+  @keyframes rotate {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+.chart-title {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.performance {
+  margin-bottom: 27px;
+}
+.plot {
+  position: relative;
+  height: 116px;
+  margin: 35px 0 26px 61px;
+  background: linear-gradient(var(--edge) 1px, transparent 1px) 0 0/100% 50%;
+  border-bottom: 1px solid var(--edge);
+  gap: 1%;
+}
+.axis {
+  position: absolute;
+  right: calc(100% + 12px);
+  top: -7px;
+  bottom: -7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: end;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.plot code {
+  font-size: 11px;
+}
+.ci .plot button {
+  position: relative;
+  flex: 1;
+  padding: 0;
+  height: 100%;
+  justify-content: center;
+  align-items: end;
+  border: 0;
+  background: none;
+}
+.column {
+  position: relative;
+  width: 68%;
+  max-width: 66px;
+  border-radius: 5px 5px 0 0;
+  border-top: 2px solid var(--state);
+  background: linear-gradient(
+    color-mix(in srgb, var(--state) 83%, transparent),
+    color-mix(in srgb, var(--state) 19%, transparent)
+  );
+}
+[data-state="running"] .column {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--blue) 48%, transparent) 0 4px,
+    color-mix(in srgb, var(--blue) 25%, transparent) 4px 8px
+  );
+}
+.plot button:hover .column,
+.plot button:focus-visible .column {
+  background: var(--state);
+}
+.column code {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% + 5px);
+  white-space: nowrap;
+  color: var(--ink);
+}
+.plot-label {
+  position: absolute;
+  bottom: -23px;
+  font-size: 11px;
+  color: var(--sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+.job-tools {
+  margin: 0 0 15px;
+  flex-wrap: wrap;
+}
+.job-tools h2 {
+  margin-right: auto;
+  font-size: 18px;
+}
+.job-tools h2 small {
+  background: var(--rail);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+.job-tools label {
+  position: relative;
+  gap: 0;
+  color: var(--sub);
+}
+.job-tools svg {
+  position: absolute;
+  left: 11px;
+}
+.ci .job-tools input {
+  padding-left: 34px;
+  width: 200px;
+}
+.ci .job-tools select,
+.ci .job-tools input {
+  font-size: 13px;
+  height: 38px;
+  text-transform: none;
+}
+.ci .job-tools select {
+  text-transform: capitalize;
+}
+.job-board {
+  overflow: hidden;
+  padding: 0;
+  margin-bottom: 22px;
+}
+.job-line {
+  position: relative;
+  padding-right: 14px;
+  gap: 2px;
+}
+.job-line + .job-line {
+  border-top: 1px solid var(--edge);
+}
+.job-line:hover {
+  background: var(--rail);
+}
+.ci .job-line button {
+  display: grid;
+  grid-template-columns:
+    20px minmax(0, 2fr) minmax(0, 1.3fr) minmax(105px, 1fr)
+    0.65fr minmax(0, 1fr);
+  text-align: left;
+  gap: 12px;
+  align-items: center;
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  padding: 15px 18px;
+  justify-items: start;
+  background: transparent;
+}
+.ci .job-line button:hover:not(:disabled) {
+  background: none;
+}
+.job-line button:focus-visible,
+.summary-counts button:focus-visible {
+  outline-offset: -4px;
+}
+.job-line a {
+  padding: 9px !important;
+  color: var(--sub) !important;
+  border-radius: 7px;
+}
+.job-line a:hover {
+  color: var(--accent) !important;
+  background: var(--tint);
+}
+.job-title small,
+.job-line button > small,
+.branch {
+  font: 12px/1.55 Geist;
+  color: var(--sub);
+}
+.branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.job-title strong {
+  display: block;
+  margin-bottom: 3px;
+}
+.badge[data-status="succeeded"] {
+  background: color-mix(in srgb, var(--green) 9%, transparent);
+}
+.badge[data-status="failed"],
+.badge[data-status="offline"] {
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+}
+.badge[data-status="running"] {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+.badge[data-status="queued"] {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(330px, 41%) minmax(0, 1fr);
+}
+.split .job-list {
+  max-height: 68vh;
+  overflow: auto;
+  border-right: 1px solid var(--edge);
+}
+.split .job-line {
+  padding: 0;
+}
+.ci .split button[aria-pressed] {
+  grid-template-columns: 20px 1fr auto;
+  background: none;
+}
+.ci .split button[aria-pressed="true"] {
+  background: var(--tint);
+  box-shadow: inset 3px 0 var(--orange);
+}
+.split .job-line code {
+  display: none;
+}
+.inspector {
+  padding: 30px;
+  min-width: 0;
+}
+.inspector h2 {
+  font-size: 26px;
+  letter-spacing: -0.8px;
+  margin: 12px 0 6px;
+  display: block;
+}
+.identity {
+  color: var(--sub);
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.ci .identity button {
+  padding: 5px;
+}
+.inspector dl {
+  display: flex;
+  border-block: 1px solid var(--edge);
+  padding: 17px 0;
+  margin: 22px 0;
+}
+.inspector dl > div {
+  flex: 1;
+}
+.inspector dt {
+  font-size: 12px;
+  color: var(--sub);
+}
+.inspector dd {
+  margin-top: 4px;
+  font-size: 16px;
+  font-weight: 590;
+}
+.inspector ol {
+  padding: 0;
+}
+.inspector li {
+  position: relative;
+  min-height: 44px;
+  padding: 4px 0;
+}
+.inspector li + li:before {
+  position: absolute;
+  content: "";
+  left: 8px;
+  height: 22px;
+  bottom: calc(50% + 10px);
+  border-left: 2px solid var(--edge);
+}
+.inspector li small {
+  margin-left: auto;
+  font-size: 12px;
+  text-align: right;
+}
+.ci .log-link {
+  background: var(--rail);
+  padding: 15px;
+  border-radius: 10px;
+  justify-content: space-between;
+  margin-top: 20px;
+}
+dialog {
+  width: min(540px, 93vw);
+  max-height: 90dvh;
+  color: var(--ink);
+  padding: 0;
+  box-shadow: 0 15px 72px #0003;
+}
+dialog::backdrop {
+  background: #0e111666;
+  backdrop-filter: blur(3px);
+}
+.dialog-title {
+  padding: 15px 24px;
+  border-bottom: 1px solid var(--edge);
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+@media (max-width: 1100px) {
+  .ci .job-line button {
+    grid-template-columns: 18px minmax(0, 2fr) minmax(0, 1fr) 110px 0.7fr;
+  }
+  .job-line button > small {
+    display: none;
+  }
+  .inspector {
+    padding: 21px;
+  }
+}
+@media (max-width: 750px) {
+  .split {
+    display: block;
+  }
+  .split .job-list {
+    border-right: none;
+    border-bottom: 1px solid var(--edge);
+    max-height: 248px;
+  }
+  .ci .job-line button,
+  .ci .split button[aria-pressed] {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    gap: 9px;
+    padding: 13px 10px;
+  }
+  .job-line {
+    padding-right: 4px;
+  }
+  .branch,
+  .job-line code {
+    display: none;
+  }
+  .ci .summit,
+  .ci button.summit:hover:not(:disabled) {
+    min-height: 178px;
+    padding: 18px;
+    align-items: start;
+  }
+  .terrain {
+    width: 100%;
+    height: 55%;
+    mask-image: linear-gradient(transparent, black);
+  }
+  .focus-job {
+    max-width: 100%;
+    padding-top: 28px;
+    padding-bottom: 32px;
+  }
+  .focus-job .eyebrow {
+    position: absolute;
+    top: 18px;
+    left: 19px;
+    max-width: 55%;
+    font-size: 10px;
+  }
+  .focus-job {
+    position: static;
+    z-index: 1;
+  }
+  .focus-job strong {
+    margin: 0 0 8px;
+  }
+  .elapsed {
+    position: absolute;
+    right: 15px;
+    top: 17px;
+    font-size: 12px;
+  }
+  .summary-counts {
+    margin: 11px 0 17px;
+  }
+  .ci .summary-counts button {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    gap: 4px 6px;
+    font-size: 12px;
+    padding: 12px 2px;
+  }
+  .summary-counts strong {
+    grid-column: 1/-1;
+    font-size: 19px;
+  }
+  .summary-counts button > svg {
+    display: none;
+  }
+  .job-tools h2 {
+    width: 100%;
+  }
+  .job-tools label {
+    flex: 1;
+    min-width: 100px;
+  }
+  .ci .job-tools input {
+    width: 100%;
+  }
+  .chart-title {
+    gap: 1px;
+    align-items: start;
+    flex-direction: column;
+  }
+  .plot {
+    margin: 22px 0 4px 52px;
+    height: 105px;
+  }
+  .plot-label,
+  .column code {
+    display: none;
+  }
+  .plot button:focus-visible .column code,
+  .plot button:hover .column code {
+    display: block;
+    z-index: 1;
+    background: var(--surface);
+    padding: 2px 4px;
+  }
+  .inspector {
+    padding: 17px;
+  }
+  .job-title {
+    font-size: 13px;
+  }
+  .job-title small {
+    font-size: 11px;
+  }
+}
+.summit + .snippet {
+  margin-top: 18px;
+}
+.focus-job,
+.job-ref > span,
+.job-title,
+.branch {
+  min-width: 0;
+}
+.focus-job strong,
+.job-title strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.job-ref > span,
+.job-title small:first-of-type,
+.branch span,
+.focus-job .eyebrow {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.job-ref {
+  flex-wrap: nowrap;
+}
+.job-ref > span,
+.branch {
+  max-width: 100%;
+}
+.job-title {
+  max-width: 100%;
+}
+.job-ref code {
+  white-space: nowrap;
+}
+@media (max-width: 750px) {
+  .focus-job .eyebrow {
+    display: block;
+  }
+  .focus-job .eyebrow:before {
+    margin-right: 8px;
+  }
+  .job-ref {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .job-ref svg,
+  .job-ref code {
+    margin-left: 3px;
+  }
+}

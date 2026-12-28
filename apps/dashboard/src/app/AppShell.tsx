@@ -1,6 +1,6 @@
-import { useSession, api } from "../api/github";
+import { useSession, useProjects, api } from "../api/github";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useSearchParams } from "react-router-dom";
 import {
   LayoutGrid,
   GitPullRequest,
@@ -9,14 +9,17 @@ import {
   Settings,
   Moon,
   Sun,
-  Anvil,
+  Box,
+  ChevronsUpDown,
+  LogOut,
 } from "lucide-react";
+import { HealthCard } from "../features/health/HealthCard";
 import { useTheme } from "./theme";
 
 const pages = [
   ["/", "Overview", LayoutGrid],
-  ["/pulls", "Pull requests", GitPullRequest],
   ["/runs", "Runs", SquareTerminal],
+  ["/pulls", "Pull requests", GitPullRequest],
   ["/workers", "Workers", Cpu],
   ["/settings", "Settings", Settings],
 ] as const;
@@ -35,72 +38,122 @@ export function AppShell() {
       });
     },
   });
-  const user = session.data?.login;
+  const user = session.isSuccess ? session.data.login : undefined;
   const locked = session.data?.configured && !user;
+  const [params, setParams] = useSearchParams();
+  const projects = useProjects(
+    user && !session.isError ? session.data?.cache_id : undefined,
+  );
+  const repos =
+    projects.isSuccess && user && !session.isError ? projects.data : [];
+  const id = params.get("project");
+  const project = id ? repos.find((p) => String(p.id) === id) : repos[0];
+  const search = project ? "?project=" + project.id : "";
   return (
-    <>
+    <div className="shell">
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <header>
-        <div className="bar">
-          <strong>
-            <span className="mark">
-              <Anvil size={21} />
-            </span>
-            Forge CI
-          </strong>
-          <nav aria-label="Primary">
-            {pages.map(([to, label, Icon]) => (
-              <NavLink key={to} to={to}>
-                <Icon size={17} />
-                {label}
-              </NavLink>
-            ))}
-          </nav>
+      <aside className="rail">
+        <strong className="brand">
+          <img src="/forge.svg" width="33" height="33" alt="" />
+          Forge CI
+        </strong>
+        {repos.length > 0 && (
+          <label className="switcher">
+            <Box size={17} />
+            <select
+              aria-label="Repository"
+              title={project?.name}
+              value={project?.id ?? ""}
+              onChange={(e) => setParams({ project: e.target.value })}
+            >
+              {!project && (
+                <option value="" disabled>
+                  Choose repository
+                </option>
+              )}
+              {repos.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <ChevronsUpDown size={15} />
+          </label>
+        )}
+        <nav aria-label="Primary">
+          {pages.map(([to, label, Icon]) => (
+            <NavLink key={to} to={{ pathname: to, search }}>
+              <Icon size={18} />
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+        <HealthCard />
+      </aside>
+      <div className="workspace">
+        <header className="toolbar">
+          <div className="context">
+            {project ? (
+              <>
+                <Box size={16} />
+                <strong>{project.name}</strong>
+                <span>{project.role}</span>
+              </>
+            ) : (
+              "Workspace"
+            )}
+          </div>
           <button
+            className="theme"
             onClick={toggle}
             aria-label={
               "Switch to " + (theme === "dark" ? "light" : "dark") + " theme"
             }
           >
-            {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
+            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-        </div>
-      </header>
-      <main id="main" tabIndex={-1}>
-        {user && (
-          <div className="account">
-            @{user}
-            <button disabled={logout.isPending} onClick={() => logout.mutate()}>
-              Sign out
-            </button>
-            {logout.isError && (
-              <span role="alert">Could not sign out. Try again.</span>
-            )}
-          </div>
-        )}
-        {locked ? (
-          <div className="empty">
-            <h1>Forge CI</h1>
-            {session.data?.github ? (
-              <>
-                <p>Sign in to view your repositories.</p>
-                <a className="sign-in" href="/api/v1/auth/github">
-                  Sign in with GitHub
-                </a>
-              </>
-            ) : (
-              <p>
-                Your sign-in link has expired. Run <code>forge open</code> on
-                your computer to get a new one.
-              </p>
-            )}
-          </div>
-        ) : (
-          <Outlet />
-        )}
-      </main>
-    </>
+          {user && (
+            <div className="account">
+              <span className="avatar">{user.slice(0, 2).toUpperCase()}</span>
+              <strong>@{user}</strong>
+              <button
+                aria-label="Sign out"
+                title="Sign out"
+                disabled={logout.isPending}
+                onClick={() => logout.mutate()}
+              >
+                <LogOut size={16} />
+              </button>
+            </div>
+          )}
+        </header>
+        <main id="main" tabIndex={-1}>
+          {logout.isError && <p role="alert">Could not sign out. Try again.</p>}
+          {locked ? (
+            <div className="empty signin">
+              <img src="/forge.svg" alt="" width="62" />
+              <h1>Forge CI</h1>
+              {session.data?.github ? (
+                <>
+                  <p>Sign in to view your repositories.</p>
+                  <a className="sign-in" href="/api/v1/auth/github">
+                    Sign in with GitHub
+                  </a>
+                </>
+              ) : (
+                <p>
+                  Your sign-in link has expired. Run <code>forge open</code> on
+                  your computer to get a new one.
+                </p>
+              )}
+            </div>
+          ) : (
+            <Outlet />
+          )}
+        </main>
+      </div>
+    </div>
   );
 }

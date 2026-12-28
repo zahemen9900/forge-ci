@@ -1,10 +1,15 @@
-# Forge CI
+<h1><img src="apps/dashboard/public/forge.svg" alt="" width="36" align="center"> Forge CI</h1>
 
 Run your GitHub Actions jobs on a VPS you already pay for.
 
 Install one command on your computer and point it at your VPS. Then change `runs-on` in a workflow. Your other services on that VPS keep priority, and no port is opened.
 
 > **Status: pre-release.** Forge CI is available under the [MIT license](LICENSE) and is not on PyPI yet. It runs real GitHub Actions jobs on Ubuntu 24.04. Debian 12 was only installed in a VM, and Ubuntu 22.04 is untested. See [what has been tested](docs/superpowers/plans/2026-12-27-forge-ci-v1.md#execution-record).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img src="docs/images/overview-light.png" alt="Forge CI showing a running dashboard build, the queue, and recent job durations with sample data">
+</picture>
 
 ## What you need
 

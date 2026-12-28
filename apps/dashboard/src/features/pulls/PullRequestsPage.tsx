@@ -3,7 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { GitPullRequest, RefreshCw } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
-import { api, useSession, type Project, type Pull } from "../../api/github";
+import {
+  api,
+  useProjects,
+  useSession,
+  type Project,
+  type Pull,
+} from "../../api/github";
 
 function Empty() {
   return (
@@ -36,38 +42,25 @@ export function PullRequestsPage() {
 }
 
 function Projects({ csrf, cacheId }: { csrf: string; cacheId: string }) {
-  const [params, setParams] = useSearchParams();
-  const projects = useQuery({
-    queryKey: ["private", cacheId, "projects"],
-    queryFn: () => api<Project[]>("projects"),
-    retry: false,
-    gcTime: 0,
-    refetchInterval: 5000,
-  });
+  const [params] = useSearchParams();
+  const projects = useProjects(cacheId);
   if (projects.isPending) return <p role="status">Loading repositories…</p>;
   if (projects.isError)
     return (
       <p role="alert">Repository access unavailable. Refresh your session.</p>
     );
-  const selected =
-    projects.data.find((p) => String(p.id) === params.get("project")) ??
-    projects.data[0];
+  const selected = params.has("project")
+    ? projects.data.find((p) => String(p.id) === params.get("project"))
+    : projects.data[0];
+  if (!selected && projects.data.length)
+    return (
+      <p role="alert">
+        The selected repository is unavailable. Choose another repository.
+      </p>
+    );
   if (!selected) return <Empty />;
   return (
     <>
-      <label className="repository">
-        Repository
-        <select
-          onChange={(e) => setParams({ project: e.target.value })}
-          value={selected.id}
-        >
-          {projects.data.map((project) => (
-            <option key={project.id} value={project.id}>
-              {project.name}
-            </option>
-          ))}
-        </select>
-      </label>
       <Repository
         cacheId={cacheId}
         project={selected}

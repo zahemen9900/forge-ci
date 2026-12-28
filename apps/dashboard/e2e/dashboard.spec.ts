@@ -213,3 +213,85 @@ test("switching accounts hides cached projects before the next response", async 
     release();
   }
 });
+
+test("Summit chart inspects timed jobs, preserves repository and respects saved appearance", async ({
+  page,
+}) => {
+  const jobs = ["success", "failure", null].map((conclusion, id) => ({
+    id: id + 1,
+    name: ["Compile", "Test API", "Publish"][id],
+    workflow: "CI",
+    sha: "a".repeat(40),
+    branch: "feat/" + "long-branch".repeat(8),
+    url: "https://github.com/acme/app/actions/runs/1/job/" + (id + 1),
+    status: conclusion ? "completed" : "queued",
+    conclusion,
+    runnable: true,
+    created: 1700000000 + id * 300,
+    started: conclusion ? 1700000005 + id * 300 : null,
+    completed: conclusion ? 1700000080 + id * 300 : null,
+  }));
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice(8);
+    const data: Record<string, unknown> = {
+      session: {
+        configured: true,
+        login: "alice",
+        cache_id: "alice",
+        csrf: "x",
+      },
+      projects: [{ id: 17, name: "acme/app", role: "viewer", active: true }],
+      "projects/17/actions": { enabled: true, jobs, runs_on: ["forge"] },
+      storage: { cache: 10, logs: 0, artifacts: 0 },
+    };
+    return route.fulfill({ json: data[path] ?? [] });
+  });
+  await page.goto("/");
+  await expect(page.locator("link[rel=icon]")).toHaveAttribute(
+    "href",
+    "/forge.svg",
+  );
+  const chart = page.getByRole("region", { name: "Performance chart" });
+  await expect(chart.getByRole("button")).toHaveCount(2);
+  const bar = chart.getByRole("button", { name: /Test API.*1m 15s/ });
+  await bar.focus();
+  await bar.press("Enter");
+  const modal = page.getByRole("dialog");
+  await expect(modal.getByRole("link")).toHaveAttribute("href", jobs[1].url);
+  await expect(modal.getByText("5s", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+  await expect(bar).toBeFocused();
+  await page.getByRole("button", { name: /^failed 1$/i }).click();
+  await expect(page.getByLabel("Job status")).toHaveValue("failed");
+  await page.getByLabel("Search jobs").fill("no such job");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.getByLabel("Search jobs")).toHaveValue("");
+  await page.getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(page).toHaveURL(/runs\?project=17/);
+  await page.getByRole("button", { name: /Publish/ }).click();
+  await expect(page.getByText("Waiting for a runner")).toBeVisible();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const name of [
+    "Overview",
+    "Runs",
+    "Workers",
+    "Pull requests",
+    "Settings",
+  ]) {
+    await page.getByRole("link", { name, exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name, exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Loading (runs|activity|workers|pull requests)/),
+    ).toHaveCount(0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+  }
+});
