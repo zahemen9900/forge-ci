@@ -148,7 +148,7 @@ RUNNER_PIDS = 4096
 RUNNER_START = (
     "read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG && "
     'if [ -n "${1:-}" ] && [ -w /cache ] && [ -w /home/runner ]; then '
-    'work="/cache/.work/$1"; '
+    'work="/cache/.work/current"; '
     'rm -rf /cache/.work && mkdir -p "$work" && ln -sfn "$work" /home/runner/_work || exit 1; '
     'taskset --cpu-list "$0" /home/runner/run.sh & pid=$!; '
     'trap \'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -rf "$work"; exit 143\' '
@@ -196,7 +196,7 @@ def runner_flags(
         f"--memory-swap={memory}m",
         f"--shm-size={shm_mb}m",
         "--tmpfs",
-        f"/tmp:rw,nosuid,nodev,size={tmp_mb}m,mode=1777",
+        f"/tmp:rw,exec,nosuid,nodev,size={tmp_mb}m,mode=1777",
         "--ulimit=core=0",
         f"--volume=forge-cache-{project}:/cache",
         *(f"--env={key}=/cache/{folder}" for key, folder in CACHE_ENV.items()),
