@@ -9,7 +9,7 @@
 | Pull requests: read | Show open pull requests |
 | Metadata: read | Required by GitHub |
 
-Each token Forge CI requests covers one repository. The dashboard's pull request reads ask for pull request access only. Webhooks are off because the VPS polls. The automated tests use a simulated GitHub.
+Each token that can read jobs or add a runner covers one repository. To notice pushes quickly, Forge CI also uses a token that covers every repository you selected in an account but can read only metadata, such as names and dates. The dashboard's pull request reads ask for pull request access only. Webhooks are off because the VPS polls. The automated tests use a simulated GitHub.
 
 ## Connect accounts
 
@@ -18,7 +18,9 @@ Each token Forge CI requests covers one repository. The dashboard's pull request
 3. Return to the terminal and press Enter. GitHub confirms in the browser that it is you. Forge then connects your personal account, or asks before it connects an organization.
 4. Answer yes to connect another account, or run `forge github` again later.
 
-To change the selected repositories, run `forge github` and pick the account on GitHub again. If you changed them directly on GitHub, run `forge repos`.
+To change the selected repositories, run `forge github` and pick the account on GitHub again. If you changed them directly on GitHub, run `forge repos`. With more than 20 repositories it prints a count for each account. Use `forge repos --all` to see every name.
+
+A push is usually noticed within about 15 seconds, even with hundreds of repositories. Forge CI checks five recently pushed repositories at a time, so a burst of pushes to many of them takes longer. In an account with more than 5,000 selected repositories, only the first 5,000 get this priority. Jobs that start without a push, such as scheduled or manual ones, can wait longer the first time a repository uses Forge CI: about 15 seconds for every five repositories. Select only the repositories you need to keep that short.
 
 GitHub shows this list only for a public app, so other people can install the app too. Forge uses only the accounts you approved. See [security](security.md#the-app-is-public). If you remove the app from an account and install it again, approve it again with `forge github`.
 

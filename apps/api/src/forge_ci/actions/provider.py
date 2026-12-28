@@ -13,10 +13,16 @@ from forge_ci.github.provider import API, SyncFailure, checked
 from forge_ci.github.settings import Project
 
 PERMISSIONS = {"actions": "read", "administration": "write"}
+CACHED = 512
 
 
 def when(value: Any) -> int | None:
     return int(datetime.fromisoformat(value).timestamp()) if value else None
+
+
+def pushed(data: Any) -> tuple[int, dict[int, int]]:
+    repos = data["repositories"]
+    return len(repos), {positive(r["id"]): when(r["pushed_at"]) or 0 for r in repos}
 
 
 class GitHubActions:
@@ -25,42 +31,79 @@ class GitHubActions:
     def __init__(self, http: httpx.Client, signer: Callable[[Project], str]):
         self.http = http
         self.signer = signer
-        self.tokens: dict[int, tuple[float, str]] = {}
+        self.tokens: dict[str, tuple[float, str]] = {}
         self.cache: dict[str, tuple[str, Any]] = {}
         self.polled: dict[int, float] = {}
         self.failures: dict[int, str] = {}
+        # When to list an installation again, after it failed.
+        self.paused: dict[int, float] = {}
+        # Whether GitHub limited a repository read in the latest cycle.
+        self.limited = False
 
     def token(self, p: Project) -> str:
-        expires, token = self.tokens.get(p.id, (0.0, ""))
+        scope = {"repository_ids": [p.id], "permissions": PERMISSIONS}
+        return self.issue(p, f"repository {p.id}", scope)
+
+    def issue(self, p: Project, key: str, scope: dict[str, Any]) -> str:
+        expires, token = self.tokens.get(key, (0.0, ""))
         if expires < time.time() + 300:
             data = checked(
                 self.http.post(
                     f"{API}/app/installations/{p.installation}/access_tokens",
                     headers={"Authorization": "Bearer " + self.signer(p)},
-                    json={"repository_ids": [p.id], "permissions": PERMISSIONS},
+                    json=scope,
                 )
             )
             token = label(data["token"])
-            self.tokens[p.id] = (float(when(data["expires_at"]) or 0), token)
+            self.tokens[key] = (float(when(data["expires_at"]) or 0), token)
         return token
 
     def get(self, p: Project, path: str) -> Any:
-        url = f"{API}/repos/{p.name}{path}"
-        etag, body = self.cache.get(url, ("", None))
-        headers = {"Authorization": "Bearer " + self.token(p)}
+        return self.read(f"repository {p.id}", self.token(p), f"/repos/{p.name}{path}")
+
+    def read(
+        self, key: str, token: str, path: str, keep: Callable[[Any], Any] = lambda data: data
+    ) -> Any:
+        """Return what `keep` takes from the answer, from memory if GitHub has no change."""
+        # Two accounts can get different answers from one address.
+        entry = key + " " + path
+        etag, body = self.cache.get(entry, ("", None))
+        headers = {"Authorization": "Bearer " + token}
         if etag:
             headers["If-None-Match"] = etag
-        response = self.http.get(url, headers=headers)
+        response = self.http.get(API + path, headers=headers)
         if response.status_code == 304:
+            self.remember(entry, etag, body)
             return body
         if response.status_code == 401:
-            self.tokens.pop(p.id, None)
-        data = checked(response)
+            self.tokens.pop(key, None)
+        data = keep(checked(response))
         if tag := response.headers.get("etag"):
-            if len(self.cache) > 512:
-                self.cache.clear()
-            self.cache[url] = (tag, data)
+            self.remember(entry, tag, data)
         return data
+
+    def remember(self, entry: str, etag: str, data: Any) -> None:
+        """Drop the answers unused for longest, so repositories read often stay cached."""
+        self.cache.pop(entry, None)
+        self.cache[entry] = (etag, data)
+        while len(self.cache) > CACHED:
+            del self.cache[next(iter(self.cache))]
+
+    def pushes(self, p: Project) -> dict[int, int]:
+        """When each repository in this project's installation last received a push.
+
+        This token covers every selected repository, but can read only names and dates.
+        """
+        key = f"installation {p.installation}"
+        found: dict[int, int] = {}
+        for page in range(1, 51):
+            token = self.issue(p, key, {"permissions": {"metadata": "read"}})
+            path = f"/installation/repositories?per_page=100&page={page}"
+            count, times = self.read(key, token, path, pushed)
+            found |= times
+            if count < 100:
+                break
+        return found
 
     def private(self, p: Project) -> bool:
         repo = self.get(p, "")

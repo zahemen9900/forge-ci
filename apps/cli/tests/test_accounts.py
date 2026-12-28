@@ -615,3 +615,14 @@ def test_the_vps_script_passes_the_request_on(tmp_path, name, restarts):
     )
     assert done.stdout.startswith(f"-m forge_ci.admin {name}\nrequest")
     assert ("restarted" in done.stdout) == restarts
+
+
+def test_a_long_repository_list_is_counted_by_account(capsys):
+    found = [dict(name=f"acme/r{n}", private=n > 4) for n in range(20)]
+    found.append(dict(name="ada/notes", private=True))
+    assert cli.show(found)
+    out = capsys.readouterr().out
+    assert "  acme  15 private, 5 public skipped\n  ada  1 private\n" in out
+    assert "forge repos --all" in out and "acme/r7" not in out
+    assert cli.show(found, True)
+    assert "acme/r7" in capsys.readouterr().out
