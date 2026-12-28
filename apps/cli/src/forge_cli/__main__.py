@@ -1,7 +1,9 @@
 """forge: turn a VPS you already pay for into a CI runner."""
 
 import argparse
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import re
@@ -13,12 +15,12 @@ import sys
 import tarfile
 import time
 import webbrowser
+import zipfile
 from collections.abc import Callable
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import PackageNotFoundError, distribution
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -95,17 +97,39 @@ def wheel() -> tuple[str, bytes]:
         )
         path = max(folder.glob("forge_ci-*.whl"), key=lambda p: p.stat().st_mtime)
         return path.name, path.read_bytes()
+    return repack()
+
+
+def repack() -> tuple[str, bytes]:
+    """Rebuild the wheel from the installed files, so nothing is downloaded for the VPS."""
     try:
-        number = version("forge-ci")
+        package = distribution("forge-ci")
     except PackageNotFoundError:
         raise Failure("Forge CI is not installed correctly.") from None
-    index = httpx.get(f"https://pypi.org/pypi/forge-ci/{number}/json", timeout=30)
-    if index.status_code != 200:
-        raise Failure(f"Could not download forge-ci {number} from PyPI.")
-    item = next(u for u in index.json()["urls"] if u["packagetype"] == "bdist_wheel")
-    if urlsplit(item["url"]).hostname != "files.pythonhosted.org":
-        raise Failure("PyPI returned an unexpected download address.")
-    return item["filename"], httpx.get(item["url"], timeout=60).raise_for_status().content
+    folder = f"forge_ci-{package.version}.dist-info"
+    keep = {"METADATA", "WHEEL", "entry_points.txt", "top_level.txt", "licenses"}
+    records = []
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        for file in sorted(package.files or []):
+            top, *rest = file.parts
+            # Skip what the installer added: the forge command, compiled code and its own notes.
+            if top == folder:
+                wanted = rest[0] in keep
+            else:
+                wanted = top.startswith("forge_") and "__pycache__" not in rest
+            if not wanted:
+                continue
+            content = Path(str(package.locate_file(file))).read_bytes()
+            digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).decode().rstrip("=")
+            if not file.hash or (file.hash.mode, file.hash.value) != ("sha256", digest):
+                raise Failure("Forge CI has changed files. Reinstall it, then try again.")
+            archive.writestr(file.as_posix(), content)
+            records.append(f"{file.as_posix()},sha256={digest},{len(content)}")
+        if not records:
+            raise Failure("Forge CI is not installed correctly.")
+        archive.writestr(f"{folder}/RECORD", "\n".join([*records, f"{folder}/RECORD,,", ""]))
+    return f"forge_ci-{package.version}-py3-none-any.whl", stream.getvalue()
 
 
 def require_build() -> None:
@@ -536,7 +560,7 @@ def main() -> None:
     except Failure as exc:
         sys.exit(f"{exc}")
     except httpx.HTTPError as exc:
-        sys.exit(f"Could not reach GitHub or PyPI: {type(exc).__name__}")
+        sys.exit(f"Could not reach GitHub: {type(exc).__name__}")
     except (KeyboardInterrupt, EOFError):
         sys.exit("\nStopped.")
 
