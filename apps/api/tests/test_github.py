@@ -76,6 +76,14 @@ def test_delivery(client):
     assert send(client, alter=b"x" * 2100000).status_code == 413
 
 
+def test_an_unapproved_installation_leaves_no_trace(client):
+    """Anyone can install a public app, which makes GitHub send us an event."""
+    stranger = dict(installation={"id": 999}, action="created", repositories=[REPO])
+    assert send(client, stranger, event="installation").status_code == 403
+    assert send(client, dict(EVENT, installation={"id": 999})).status_code == 403
+    assert not rows(client) and not rows(client, "select * from receipts")
+
+
 def test_lifecycle(client):
     assert (
         send(client, dict(installation={"id": 1}, action="suspend"), "installation").status_code

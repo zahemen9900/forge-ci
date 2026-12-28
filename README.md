@@ -27,7 +27,7 @@ forge
 
 It asks how you log in to your VPS, shows what CI would be allowed to use, installs after you agree, connects GitHub in your browser and opens the dashboard. Paste an address or your whole `ssh` command. Run `forge` again to see the commands you need day to day.
 
-Choose **Both personal and organization repositories** to connect your account and one or more organizations. Approve each private app in the browser. To add another owner later, run `forge github`. Existing repositories stay connected. For an older installation, upgrade the CLI and VPS together with `forge setup` before adding owners.
+To connect GitHub, pick your personal account or an organization on GitHub's own page, select private repositories, then confirm in the terminal. You never type a name. Run `forge github` to add another account later. Existing connections keep working. For an older installation, upgrade the CLI and VPS together with `forge setup` first. Read about [who can install the app](docs/security.md#the-app-is-public).
 
 Then change one line in a workflow:
 
@@ -41,13 +41,13 @@ Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm
 |---|---|
 | `forge open` | Open the dashboard on your computer |
 | `forge setup` | Go through setup again to upgrade, change limits or use another VPS |
-| `forge github` | Add a personal account or organizations and select repositories |
+| `forge github` | Pick a personal account or organization on GitHub and select repositories |
 | `forge repos` | Refresh the list after you change the app's repositories on GitHub |
 | `forge status` | Show services and recent messages |
 | `forge host cloudflare` or `forge host vercel` | Prepare a [hosted dashboard](docs/hosting.md) with GitHub sign-in |
 | `forge uninstall` | Remove Forge CI. Add `--purge` to delete history and credentials too. |
 
-For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --yes` installs without questions, and `forge github` connects GitHub. `forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. It keeps the limits you do not change, and the runner disk keeps its first size.
+For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --yes` installs without questions, and `forge github --organization NAME --admin YOUR-LOGIN` starts a private app for one organization. `forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. It keeps the limits you do not change, and the runner disk keeps its first size.
 
 ## Inspect a job
 

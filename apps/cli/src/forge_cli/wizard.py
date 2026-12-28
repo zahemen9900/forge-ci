@@ -4,6 +4,7 @@ import re
 import shlex
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from . import ui
 from .ssh import Failure, Server
@@ -153,24 +154,37 @@ def limits(check: Callable[[list[str]], dict[str, str]]) -> tuple[dict[str, str]
     return found, options
 
 
-def owners() -> list[str | None]:
+def separate(names: list[str]) -> int | None:
+    """Accounts with their own app keep it. Return which one to change, if any."""
+    if not names:
+        return None
     choice = ui.choose(
-        "Which repositories would you like to connect?",
-        [
-            "My personal repositories",
-            "Organization repositories",
-            "Both personal and organization repositories",
-        ],
+        "What would you like to do?",
+        ["Pick an account on GitHub", *(f"Change the repositories of {name}" for name in names)],
     )
-    result: list[str | None] = [] if choice == 1 else [None]
-    if choice:
-        while True:
-            name = ui.ask("Organization name", account)
-            if name.lower() not in {v.lower() for v in result if v}:
-                result.append(name)
-            if not ui.yes("Add another organization?", default=False):
-                break
-    return result
+    return choice - 1 if choice else None
+
+
+def approve(found: list[dict[str, Any]]) -> list[int]:
+    """Say who gets access before anything can run on the VPS."""
+    chosen = []
+    for item in found:
+        name = item["login"]
+        if item["state"] == "separate":
+            ui.note(f"{name} already uses its own app, so Forge ignores this new installation.")
+            ui.note(f"Run forge github and choose: Change the repositories of {name}")
+        elif item["state"] == "new" and (
+            item["personal"]
+            or ui.yes(f"Let private repositories of {name} run jobs on your VPS?", default=False)
+        ):
+            chosen.append(item["installation"])
+            ui.good(f"{name} approved")
+    if not any(item["state"] == "new" for item in found):
+        ui.note(
+            "No new account was found. If an organization owner has to approve the app first,\n"
+            "run forge github again after they do."
+        )
+    return chosen
 
 
 def account(text: str) -> str:
