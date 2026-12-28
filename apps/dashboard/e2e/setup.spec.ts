@@ -86,7 +86,14 @@ async function fixture(page: Page) {
       return json({ duplicate: false });
     }
     if (path.endsWith("/actions")) return view([]);
-    if (path === "storage") return json({ logs: 0, artifacts: 0, cache: 0 });
+    if (path === "storage")
+      return json({
+        logs: 0,
+        artifacts: 0,
+        cache: 3.4 * 2 ** 30,
+        unmeasured: 1,
+        network: { received: 9e9, sent: 2.1e8, since: now - 5 * 86400 },
+      });
     return json([]);
   });
   return state;
@@ -109,7 +116,11 @@ test("the menu lists only repositories with CI, and settings lists all", async (
   await fixture(page);
   await page.goto("/settings");
   const menu = page.getByRole("combobox", { name: "Repository", exact: true });
-  await expect(menu.getByRole("option")).toHaveText(["acme/app", "acme/api"]);
+  const options = page.getByRole("option");
+  await menu.click();
+  await expect(options).toHaveText(["acme/app", "acme/api"]);
+  await menu.press("Escape");
+  await expect(options).toHaveCount(0);
   const all = page.locator(".repositories li");
   await expect(all).toHaveCount(26);
   await capture(page, "settings");
@@ -117,12 +128,14 @@ test("the menu lists only repositories with CI, and settings lists all", async (
   await expect(all).toHaveCount(1);
   await all.getByRole("link", { name: "acme/quiet-5" }).first().click();
   // The open repository is named even though CI has not run in it.
-  await expect(menu.getByRole("option")).toHaveText([
-    "acme/app",
-    "acme/api",
+  await expect(menu).toHaveText("acme/quiet-5");
+  await menu.click();
+  await expect(options).toHaveText(["acme/app", "acme/api", "acme/quiet-5"]);
+  await expect(page.getByRole("option", { selected: true })).toHaveText(
     "acme/quiet-5",
-  ]);
-  await expect(menu).toHaveValue("5");
+  );
+  await page.locator("main").click();
+  await expect(options).toHaveCount(0);
   await page.getByRole("link", { name: /let your coding agent/ }).click();
   await expect(
     page.getByRole("heading", { name: "acme/quiet-5" }),
@@ -220,4 +233,70 @@ test("a new project gets a prompt, then shows its pull request and build", async
     timeout: 8000,
   });
   await expect(page.getByLabel("Setup prompt")).toHaveCount(0);
+});
+
+test("the repository menu fits every layout and is never cut off", async ({
+  page,
+}) => {
+  await fixture(page);
+  const long = "acme/" + "a-very-long-repository-name-".repeat(4) + "end";
+  await page.route("**/api/v1/projects", (route) =>
+    route.fulfill({
+      json: Array.from({ length: 40 }, (_, i) => ({
+        id: i + 1,
+        name: i === 1 ? long : "acme/service-" + (i + 1),
+        has_runs: true,
+        active: true,
+        role: "administrator",
+      })),
+    }),
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/workers");
+  await expect(page.getByText("3.4 GiB")).toBeVisible();
+  await expect(page.getByText("GitHub keeps the logs")).toBeVisible();
+  const menu = page.getByRole("combobox", { name: "Repository" });
+  const list = page.getByRole("listbox", { name: "Repositories" });
+  for (const [name, width, height] of [
+    ["wide", 1280, 800],
+    ["tablet", 820, 700],
+    ["phone", 360, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ["light", "dark"]) {
+      const html = page.locator("html");
+      if ((await html.getAttribute("data-theme")) !== theme)
+        await page.getByRole("button", { name: /theme/ }).click();
+      await capture(page, `storage-${name}-${theme}`);
+      await menu.focus();
+      await menu.press("ArrowDown");
+      await menu.press("ArrowDown");
+      await expect(list).toBeVisible();
+      expect(
+        await list.evaluate((el) => getComputedStyle(el).animationName),
+      ).toBe("none");
+      const box = (await list.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.y + box.height).toBeLessThanOrEqual(height);
+      // Nothing on the page covers its far corner.
+      expect(
+        await page.evaluate(
+          ([x, y]) => !!document.elementFromPoint(x, y)?.closest(".repo-menu"),
+          [box.x + box.width - 25, box.y + box.height - 25],
+        ),
+      ).toBe(true);
+      await expect(list.getByTitle(long)).toBeInViewport();
+      await capture(page, `menu-${name}-${theme}`);
+      await menu.press("End");
+      await expect(page.getByRole("option").last()).toBeInViewport();
+      await menu.press("Escape");
+      await expect(list).toHaveCount(0);
+      await expect(menu).toBeFocused();
+    }
+  }
+  await menu.pressSequentially("service-30");
+  await menu.press("Enter");
+  await expect(page).toHaveURL(/project=30$/);
+  await expect(menu).toHaveText("acme/service-30");
 });
