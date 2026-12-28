@@ -15,5 +15,11 @@ export function useHealth() {
       : query.data.status === "ok"
         ? "operational"
         : "degraded";
-  return { state, checks: query.isSuccess ? query.data.checks : [] } as const;
+  return {
+    state,
+    refresh: query.refetch,
+    fetching: query.isFetching,
+    checked: query.isError ? query.errorUpdatedAt : query.dataUpdatedAt,
+    checks: query.isSuccess ? query.data.checks : [],
+  } as const;
 }

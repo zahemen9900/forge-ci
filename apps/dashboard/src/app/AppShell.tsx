@@ -140,7 +140,7 @@ export function AppShell() {
             </NavLink>
           ))}
         </nav>
-        <HealthCard />
+        <HealthCard project={project} cacheId={session.data?.cache_id} />
       </aside>
       <div className="workspace">
         <header className="toolbar">

@@ -15,6 +15,7 @@ from .actions.state import watch
 from .api.errors import error_response
 from .api.health import router
 from .api.middleware import RequestIdMiddleware
+from .api.server import router as server_router
 from .config import Settings
 from .database.engine import create_db_engine, create_session_factory
 from .github import auth, inbox, projects
@@ -78,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for exc in (RequestValidationError, HTTPException, Exception):
         app.add_exception_handler(exc, error_response)
     app.include_router(router)
+    app.include_router(server_router)
     app.include_router(inbox.router)
     app.include_router(auth.router)
     app.include_router(projects.router)

@@ -409,3 +409,49 @@ test("Actions steps expand inline and collapse back to the job log", async ({
   await checkout.click();
   await expect(page.getByText("Full job output")).toBeVisible();
 });
+
+test("server details refresh for admins and stay private for viewers", async ({
+  page,
+}) => {
+  await fixture(page);
+  let requests = 0;
+  await page.route("**/projects/*/server", (route) =>
+    route.fulfill({
+      json: {
+        system: "Linux",
+        architecture: "x86_64",
+        cpus: 8,
+        load: ++requests,
+        uptime: 86400,
+        disk_total: 2 ** 30,
+        disk_free: 2 ** 29,
+        memory_total: null,
+        memory_available: null,
+      },
+    }),
+  );
+  await page.goto("/runs?project=11");
+  await expect(
+    page.getByText("administrator", { exact: true }).first(),
+  ).toBeVisible();
+  expect(requests).toBe(0);
+  const button = page.getByRole("button", { name: "View server details" });
+  await button.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Server details" });
+  await expect(dialog.getByText("Linux · x86_64")).toBeVisible();
+  await expect(dialog.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    String(2 ** 29),
+  );
+  await dialog.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(() => requests).toBe(2);
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await page.goto("/runs?project=12");
+  await expect(page.getByText("viewer", { exact: true }).first()).toBeVisible();
+  await button.click();
+  await expect(
+    dialog.getByText(/available to project administrators/),
+  ).toBeVisible();
+  expect(requests).toBe(2);
+});
