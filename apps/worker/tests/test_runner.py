@@ -1,4 +1,5 @@
 import json
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -74,6 +75,19 @@ def test_no_work_and_pressure() -> None:
     host = Host(reason="pressure")
     calls = run(host, None)
     assert calls[0][1]["ready"] is False and not host.started and len(calls) == 1
+
+
+@pytest.mark.parametrize("reason", ["ready", "containment"])
+def test_systemd_sees_the_real_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
+        server.bind(str(tmp_path / "notify"))
+        server.settimeout(5)
+        monkeypatch.setenv("NOTIFY_SOCKET", str(tmp_path / "notify"))
+        run(Host(reason=reason), None)
+        message = server.recv(200).decode()
+    assert message.startswith("READY=1\nSTATUS=" + ("Ready" if reason == "ready" else "Stopped"))
 
 
 def test_configuration_is_not_an_argument() -> None:

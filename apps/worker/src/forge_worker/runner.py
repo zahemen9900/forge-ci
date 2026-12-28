@@ -1,6 +1,8 @@
 """Run one GitHub Actions job per container using GitHub's just-in-time runner."""
 
+import os
 import re
+import socket
 import sys
 from typing import Protocol
 
@@ -12,6 +14,21 @@ from .worker import PREFIX, Canceled, Check, Expired, Lease, Lines, Lost, Write
 # Must stay shorter than the API's LEASE for runners.
 GRACE = 60.0
 RESULT = re.compile(r"completed with result: (\w+)")
+STATES = {
+    "ready": "Ready for jobs",
+    "pressure": "Paused: memory or disk is low",
+    "containment": "Stopped: a safety check failed",
+    "runtime": "Stopped: Docker is not responding",
+}
+
+
+def tell(reason: str) -> None:
+    """Tell systemd the real state, so a broken worker never looks healthy."""
+    path = os.getenv("NOTIFY_SOCKET")
+    if path:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.connect("\0" + path[1:] if path[0] == "@" else path)
+            sock.sendall(f"READY=1\nSTATUS={STATES[reason]}".encode())
 
 
 class Host(Protocol):
@@ -34,6 +51,8 @@ class Runner:
             timeout=60,
         ).raise_for_status()
         grant = RunnerPoll.model_validate(response.json()).runner
+        # Before the job, which can take hours.
+        tell(reason)
         if grant is None:
             return False
         lease = Lease(self.client, "runners/" + grant.id, grant.timeout, GRACE)

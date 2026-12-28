@@ -224,6 +224,15 @@ def test_firewall_never_matches_other_accounts():
     assert "skuid !=" not in script
 
 
+def test_worker_service_can_reach_docker_and_reports_its_state():
+    script = (cli.REMOTE / "install.sh").read_text()
+    unit = script.split('forge-ci-worker.service" <<UNIT')[1].split("\nUNIT\n")[0]
+    # Both ProtectHome=yes and =tmpfs hide the Docker socket in /run/user.
+    assert "\nProtectHome=" not in unit
+    assert "\nInaccessiblePaths=-/home -/root $DATA\n" in unit
+    assert "\nType=notify\n" in unit
+
+
 def test_install_reattaches_after_a_lost_connection(monkeypatch, capsys):
     calls = []
 

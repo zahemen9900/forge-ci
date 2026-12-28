@@ -106,7 +106,8 @@ packages() {
     fi
     install -d -m 755 /etc/apt/keyrings
     curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/forge-docker.asc
-    gpg --show-keys --with-colons /etc/apt/keyrings/forge-docker.asc | grep -q "^fpr:*$DOCKER_KEY:" ||
+    # A throwaway home, so gpg does not create one for root.
+    GNUPGHOME=$(mktemp -d) gpg --show-keys --with-colons /etc/apt/keyrings/forge-docker.asc | grep -q "^fpr:*$DOCKER_KEY:" ||
       die "Docker's signing key does not match the expected fingerprint."
     echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/forge-docker.asc] https://download.docker.com/linux/$ID $CODENAME stable" \
       >/etc/apt/sources.list.d/forge-docker.list
@@ -391,6 +392,9 @@ After=forge-ci-api.service forge-ci-firewall.service user@$RUN_UID.service
 Requires=forge-ci-firewall.service user@$RUN_UID.service
 RequiresMountsFor=$STORE
 [Service]
+# The worker reports ready after its safety checks and first contact with the API.
+Type=notify
+TimeoutStartSec=180
 User=$RUN_USER
 Group=$RUN_USER
 Slice=forge-ci.slice
@@ -406,9 +410,9 @@ UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
-ProtectHome=yes
+# ProtectHome= would also hide /run/user, where rootless Docker listens.
+InaccessiblePaths=-/home -/root $DATA
 ReadWritePaths=$STORE
-InaccessiblePaths=$DATA
 ProtectKernelModules=yes
 [Install]
 WantedBy=multi-user.target
@@ -456,8 +460,15 @@ start() {
     sleep 1
   done
   [ "$ready" = yes ] || die "The API did not become ready. See: journalctl -u forge-ci-api"
-  systemctl start forge-ci-worker.service forge-ci-image.timer
-  echo "Forge CI is running."
+  systemctl start forge-ci-image.timer
+  systemctl start forge-ci-worker.service ||
+    die "The worker did not start. See: journalctl -u forge-ci-worker"
+  local state
+  state=$(systemctl show -P StatusText forge-ci-worker.service)
+  case $state in
+    Stopped*) die "The worker cannot run jobs. $state" ;;
+  esac
+  echo "Forge CI is running. Worker: $state"
 }
 
 admin() {
@@ -474,7 +485,12 @@ admin() {
       systemctl restart forge-ci-api.service
       ;;
     status)
-      systemctl show -p Id,ActiveState,SubState forge-ci-api forge-ci-worker forge-ci-firewall
+      local unit
+      for unit in api worker firewall; do
+        printf '%-10s %s  %s\n' "$unit" "$(systemctl show -P ActiveState "forge-ci-$unit")" \
+          "$(systemctl show -P StatusText "forge-ci-$unit")"
+      done
+      printf '\nRecent log\n'
       journalctl -q -u forge-ci-worker -u forge-ci-api -n 15 --no-pager -o short-iso
       ;;
     *) die "unknown admin command" ;;
