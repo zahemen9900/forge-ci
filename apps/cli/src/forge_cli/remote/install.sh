@@ -100,7 +100,10 @@ problems() {
   if [ "$INSTALLED" = no ]; then
     ((FREE - STORE_GB * 1024 >= RESERVE)) ||
       echo "Not enough disk: $((FREE / 1024)) GiB free, but $STORE_GB GiB for jobs plus $((RESERVE / 1024)) GiB spare are needed."
-    if command -v ss >/dev/null && ss -Hltn "sport = :$PORT" | grep -q .; then
+    # On a worker that has joined, the main server already listens there for it.
+    if [ "$ROLE" = worker ] && [ -e "$TUNNEL/.ssh/authorized_keys" ]; then
+      :
+    elif command -v ss >/dev/null && ss -Hltn "sport = :$PORT" | grep -q .; then
       echo "Port $PORT is already in use."
     fi
     if dpkg-query -W -f '${Status}\n' docker.io containerd podman-docker 2>/dev/null | grep -q ' installed$'; then
@@ -674,7 +677,7 @@ CONF
       *"Permission denied"*) die "The new server refused $TUNNEL_USER. If its SSH settings use AllowUsers or AllowGroups, add $TUNNEL_USER there." ;;
       *"forwarding failed"*) die "The new server does not allow the connection. Its SSH settings need AllowTcpForwarding yes, and port $PORT must be free." ;;
       *"Host key verification failed"*) die "$host is a different server when the main server connects to it. Use --address with one that both can reach." ;;
-      *) die "The main server could not reach $host on port $port. $problem Use --address if it needs another address." ;;
+      *) die "The main server could not reach $host on port $port. ${problem%.}. Use --address if it needs another address." ;;
     esac
   fi
   mv -f "$conf.hosts.new" "$conf.hosts"

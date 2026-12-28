@@ -323,6 +323,7 @@ def test_roles_do_not_mix(tmp_path):
 
     def found(role):
         shell = f"set -euo pipefail\nROLE={role} PORT=1 IMAGE=/none ETC=/none UNITS={tmp_path}"
+        shell += f" TUNNEL={tmp_path}/tunnel"
         return subprocess.run(
             ["bash", "-c", f"{shell}\n{functions}\nfacts\nproblems"], capture_output=True, text=True
         ).stdout
@@ -333,3 +334,25 @@ def test_roles_do_not_mix(tmp_path):
     (tmp_path / "forge-ci-api.service").touch()
     assert "already runs Forge CI itself" in found("worker")
     assert "extra worker" not in found("main")
+
+
+def test_the_tunnel_does_not_block_its_own_installation(tmp_path):
+    """The main server listens on the port before the long installation starts."""
+    functions = subprocess.run(
+        ["sed", "-nE", "/^(clamp|saved|facts|problems)\\(\\) /,/^}/p", SCRIPT],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    head = f"PORT=8420 IMAGE=/none ETC=/none UNITS={tmp_path} TUNNEL={tmp_path}"
+
+    def found(role):
+        script = f"set -euo pipefail\nROLE={role} {head}\n{functions}\nss() {{ echo LISTEN; }}"
+        return subprocess.run(
+            ["bash", "-c", f"{script}\nfacts\nproblems"], capture_output=True, text=True
+        ).stdout
+
+    assert "Port 8420" in found("worker") and "Port 8420" in found("main")
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh/authorized_keys").touch()
+    assert "Port 8420" not in found("worker") and "Port 8420" in found("main")
