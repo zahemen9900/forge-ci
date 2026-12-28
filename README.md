@@ -57,11 +57,32 @@ Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm
 | `forge setup` | Go through setup again to upgrade, change limits or use another VPS |
 | `forge github` | Pick a personal account or organization on GitHub and select repositories |
 | `forge repos` | Refresh the list after you change the app's repositories on GitHub |
+| `forge workers` | Show, [add or remove extra VPSes](#add-another-vps) |
 | `forge status` | Show services and recent messages |
 | `forge host cloudflare` or `forge host vercel` | Prepare a [hosted dashboard](https://github.com/zahemen9900/forge-ci/blob/main/docs/hosting.md) with GitHub sign-in |
 | `forge uninstall` | Remove Forge CI. Add `--purge` to delete history and credentials too. |
 
 For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --yes` installs without questions, and `forge github --organization NAME --admin YOUR-LOGIN` starts a private app for one organization. `forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. It keeps the limits you do not change, and the runner disk keeps its first size.
+
+## Add another VPS
+
+One VPS runs one job at a time. Add more to run jobs and matrix shards side by side:
+
+```sh
+forge workers add
+```
+
+It asks how you log in to the new VPS, shows what CI may use there and installs after you agree. Or choose **Add worker** on the **Workers** page, which gives you the command and follows the installation. The page never asks for a server login.
+
+Every worker takes jobs from all enabled repositories. Nothing changes in your workflows. Your main VPS keeps an SSH connection to each worker, so it must be able to reach the worker's SSH port. No other port is opened. Use `--address` if the main VPS needs another address than you do.
+
+| Command | What it does |
+|---|---|
+| `forge workers` | Show every worker and whether it is online |
+| `forge workers upgrade` | Bring them to the version of your command. Do this after `forge setup`. |
+| `forge workers remove NAME` | Stop new jobs there and uninstall it. Works for a VPS that is gone too. |
+
+Each worker has its own caches, so the first job of a repository on a new worker is slower. Read about [what the connection allows](https://github.com/zahemen9900/forge-ci/blob/main/docs/security.md#extra-workers).
 
 ## Inspect a job
 
@@ -70,7 +91,7 @@ Open **Runs** and choose a job, or select **View in runs** in a job's details. T
 ## Limits of this version
 
 - No Docker inside jobs, so `services:`, `container:` and `docker build` steps do not work.
-- One job runs at a time. This saves money, not time.
+- Each VPS runs one job at a time. [Add another](#add-another-vps) for parallel jobs.
 - Linux x86-64 jobs only. Keep Windows and macOS jobs on GitHub.
 - Jobs share the VPS kernel. Use it for people you trust, not for hostile code.
 

@@ -36,6 +36,17 @@ GitHub does not keep strangers away from a public app, so Forge does:
 
 One key covers every account you connect this way. GitHub does not let you make the app private while other accounts have it installed. If you prefer a private app and a separate key for each account, use [separate private apps](github-app.md#separate-private-apps).
 
+## Extra workers
+
+An extra worker runs jobs from every enabled repository, so use only a VPS that you control. Root there can read the source code and secrets of the jobs it runs.
+
+- The main VPS connects to the worker over SSH, never the other way. It accepts no new login and opens no port.
+- The connection uses its own key. On the worker, that key belongs to `forge-tunnel`, an account without a password. It cannot open a shell or reach another service. It can only listen on `127.0.0.1:8420`, or close its own older connections.
+- The worker's host keys arrive through your own SSH session, so the main VPS refuses a different server at that address.
+- The worker creates its own token. The main VPS stores only the digest. `forge workers remove` deletes it first, so removal works even when the worker does not answer.
+- The connection offers the worker the same API that `forge open` uses. Apart from its health check, every request there still needs a token or a session.
+- Your computer keeps the login to each worker in `~/.config/forge-ci/workers.json`: an address and the path of a key, never a password. The main VPS and the dashboard never receive it.
+
 ## Things to know
 
 - A cache volume is shared by all branches of a repository. A collaborator could poison it for later jobs. For Cargo, Gradle and Maven only download folders are shared, so credentials saved in their settings files are not kept.

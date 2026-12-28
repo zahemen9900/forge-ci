@@ -1,6 +1,6 @@
 # Forge worker
 
-`forge connect` prepares everything on this page. Read it to understand what the worker requires, or why it reports that it is not ready.
+`forge connect` and `forge workers add` prepare everything on this page. Read it to understand what the worker requires, or why it reports that it is not ready.
 
 The worker runs as `forge-runner` with its own rootless Docker daemon and takes one job at a time. It holds a lock, so a second copy cannot start.
 

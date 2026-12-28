@@ -20,6 +20,12 @@ Everything that must keep working while your computer sleeps runs on the VPS.
 
 A runner that gets no job in two minutes is stopped. After a crash, the worker removes containers left on its own Docker daemon, and the API deletes the unused runner from GitHub.
 
+## Extra workers
+
+`forge workers add` installs only the worker on another VPS. `forge-ci-tunnel@NAME` on the main VPS keeps an SSH connection to it and offers the API on the worker's own `127.0.0.1:8420`. The worker therefore runs unchanged, with the same address and firewall rules. Its token is in SQLite, so adding or removing one restarts nothing.
+
+Each free worker asks for the next job. The API never starts more runners for a repository than it has waiting jobs. If a connection drops, the tunnel tries again every few seconds. A job survives a gap of up to one minute.
+
 ## Native pipelines
 
 The API also contains its own pipeline engine with approvals, dependencies, retries, live logs and artifacts. Jobs run without network access from an operator-defined pipeline list. It is off by default, and automatic triggers and published checks are not built. Set `FORGE_WORKER_NATIVE=1` on the worker to try it. See the [worker protocol](worker-protocol.md). Both engines share one job slot.
