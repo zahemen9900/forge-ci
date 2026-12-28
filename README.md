@@ -76,7 +76,7 @@ The API, scheduler and worker run on the VPS and ask GitHub for queued jobs. Eac
 
 ## Develop
 
-Use Linux, Make, rsync, uv with Python 3.12, Node 24.20.0 (see `apps/dashboard/.nvmrc`) and npm 11.19.0.
+Use Linux, Make, rsync, `bubblewrap`, `busybox-static`, uv with Python 3.12, Node 24.20.0 (see `apps/dashboard/.nvmrc`) and npm 11.19.0.
 
 1. Run `make setup` to install locked dependencies and Chromium.
 2. Run `make migrate` to create the local database.

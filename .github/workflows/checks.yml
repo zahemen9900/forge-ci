@@ -26,7 +26,12 @@ jobs:
           - name: unit
             run: bash scripts/test-python.sh -m "not integration and not e2e"
           - name: integration
-            run: make test-integration
+            # One test runs a job in a sandbox. Ubuntu 24.04 blocks those for normal users.
+            run: |
+              sudo apt-get update -q
+              sudo apt-get install -qy bubblewrap busybox-static
+              sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+              make test-integration
     name: Python ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
