@@ -118,6 +118,24 @@ packages() {
     install -d -m 755 "$ETC"
     touch "$ETC/masked-docker"
   fi
+  # Rootless Docker must match an existing Docker. Otherwise apt upgrades that Docker,
+  # which restarts it together with every container it runs.
+  if have docker-ce; then
+    local version
+    version=$(dpkg-query -W -f '${Version}' docker-ce)
+    for p in "${!missing[@]}"; do
+      case ${missing[p]} in
+        docker-ce-cli | docker-ce-rootless-extras) missing[p]+="=$version" ;;
+      esac
+    done
+  fi
+  local changes
+  changes=$(apt-get install -s "${safe[@]}" "${missing[@]}") ||
+    die "Packages that match your current Docker are not available. Update Docker yourself, then try again."
+  # In a simulation, "Inst name [old version]" means an installed package changes.
+  if grep -qE '^(Inst (docker-ce|containerd\.io) \[|Remv )' <<<"$changes"; then
+    die "This would change your running Docker and restart its containers. Update Docker yourself, then try again."
+  fi
   apt-get install "${safe[@]}" "${missing[@]}"
 }
 

@@ -243,3 +243,21 @@ def test_install_reattaches_after_a_lost_connection(monkeypatch, capsys):
         ("bash", "/x/install.sh", "detach", "--attach"),
     ]
     assert "Reconnecting" in capsys.readouterr().out
+
+
+def test_installer_never_upgrades_a_running_docker():
+    script = (cli.REMOTE / "install.sh").read_text()
+    pattern = re.search(r"grep -qE '(.+?)' <<<\"\$changes\"", script)[1]
+    stopped = [
+        "Inst docker-ce [5:29.10.1-1] (5:29.10.2-1 Docker)",
+        "Inst containerd.io [2.4.2] (2)",
+    ]
+    allowed = [
+        "Inst docker-ce (5:29.10.2-1 Docker)",
+        "Inst docker-ce-rootless-extras (5:29.10.1-1 Docker)",
+        "Inst passwd [1:4.13] (1:4.14 Ubuntu)",
+    ]
+    assert all(re.search(pattern, line) for line in [*stopped, "Remv docker-ce [5:29]"])
+    assert not any(re.search(pattern, line) for line in allowed)
+    # The check has to run before the real installation.
+    assert script.index('<<<"$changes"') < script.index('  apt-get install "${safe[@]}" "${missing')

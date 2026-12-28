@@ -256,6 +256,9 @@ def uninstall(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    # Keep our messages in order with the output that ssh writes directly.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(prog="forge", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in (
