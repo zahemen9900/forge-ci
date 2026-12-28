@@ -221,9 +221,7 @@ def test_same_filesystem_workspace_hardlinks_and_cleans_up(tmp_path: Path) -> No
 def test_verified_mounts_allow_tmpfs_only_on_tmp_and_reject_binds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    base_mounts = [
-        dict(Type="volume", Name="forge-cache-11", Destination=t) for t in CACHE_TARGETS
-    ]
+    base_mounts = [dict(Type="volume", Name="forge-cache-11", Destination=t) for t in CACHE_TARGETS]
     for extra, allowed in [
         ([dict(Type="tmpfs", Destination="/tmp")], True),
         ([dict(Type="tmpfs", Destination="/var")], False),
