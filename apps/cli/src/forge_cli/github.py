@@ -1,17 +1,15 @@
 """Create the owner's private GitHub App with GitHub's manifest flow."""
 
-import base64
 import hmac
 import html
 import json
 import secrets
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-from forge_ci.dashboard import STATIC
+from forge_ci.connection import setup_screen
 
 from .ssh import Failure
 
@@ -41,30 +39,6 @@ def manifest(name: str, port: int, public: str | None) -> dict[str, Any]:
     if public:
         data["callback_urls"] = [public + "/api/v1/auth/callback"]
     return data
-
-
-def setup_screen(content: str) -> bytes:
-    # Packaged builds include the dashboard. Editable installs can run before a build.
-    logo = STATIC / "forge.svg"
-    if not logo.is_file():
-        logo = Path(__file__).resolve().parents[3] / "dashboard/public/forge.svg"
-    icon = "data:image/svg+xml;base64," + base64.b64encode(logo.read_bytes()).decode()
-    return f"""<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forge CI · GitHub setup</title><link rel="icon" href="{icon}">
-<style>
-:root {{ color-scheme:light dark; font:16px/1.55 system-ui }}
-body {{ margin:0; padding:10vh 1rem; background:light-dark(#f6f6f3,#111213) }}
-main {{ margin:auto; max-width:32rem; padding:clamp(1rem,5vw,2.5rem);
-border-radius:16px; border:1px solid light-dark(#e4e4df,#343639);
-background:light-dark(white,#1b1c1f);color:light-dark(#222321,#f5f4ef) }}
-strong {{ display:flex; align-items:center; gap:.5rem; font-size:1.25rem }}
-h1 {{ font-size:1.8rem; letter-spacing:-.04em; margin-bottom:0 }}
-button {{ font:inherit; padding:.6rem 1rem; background:#bc400d; color:white;
-border:0; border-radius:8px; cursor:pointer }}
-button:hover {{ background:#a93608 }}
-</style><main><strong><img alt="" src="{icon}" width="34">Forge CI</strong>
-{content}</main></html>""".encode()
 
 
 def page(manifest_json: str, state: str, organization: str | None) -> bytes:
@@ -122,18 +96,22 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(state.encode(), self.server.state.encode()) and "code" in query:
                 self.server.code = query["code"][0]
                 status = 200
-                body = setup_screen("<h1>GitHub is connected.</h1><p>Return to your terminal.</p>")
+                body = setup_screen(
+                    "<h1>GitHub App created</h1>"
+                    "<p>Return to your terminal to finish connecting your repositories.</p>"
+                )
             else:
                 status, body = (
                     403,
                     setup_screen(
                         "<h1>This link does not match the current setup.</h1>"
-                    "<p>Return to your terminal and run <code>forge github</code> again.</p>"
+                        "<p>Return to your terminal and run <code>forge github</code> again.</p>"
                     ),
                 )
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

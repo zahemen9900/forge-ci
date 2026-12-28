@@ -2,6 +2,7 @@ import { useSession, useProjects, api } from "../api/github";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { NavLink, Outlet, useSearchParams } from "react-router-dom";
 import {
+  ArrowUpRight,
   LayoutGrid,
   GitPullRequest,
   SquareTerminal,
@@ -13,6 +14,7 @@ import {
   ChevronsUpDown,
   LogOut,
 } from "lucide-react";
+import { Terrain } from "../components/Terrain";
 import { HealthCard } from "../features/health/HealthCard";
 import { useTheme } from "./theme";
 
@@ -49,6 +51,54 @@ export function AppShell() {
   const id = params.get("project");
   const project = id ? repos.find((p) => String(p.id) === id) : repos[0];
   const search = project ? "?project=" + project.id : "";
+  if (locked) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-panel">
+          <div className="auth-banner">
+            <Terrain />
+            <strong className="brand">
+              <img src="/forge.svg" width="36" alt="" />
+              Forge CI
+            </strong>
+            <button
+              onClick={toggle}
+              aria-label={
+                "Switch to " + (theme === "dark" ? "light" : "dark") + " theme"
+              }
+            >
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+          </div>
+          <div className="auth-body">
+            {session.data?.github ? (
+              <>
+                <h1>Sign in to Forge CI</h1>
+                <p>
+                  Use the GitHub account that has access to your repositories.
+                </p>
+                <a className="sign-in" href="/api/v1/auth/github">
+                  Sign in with GitHub <ArrowUpRight size={17} />
+                </a>
+              </>
+            ) : (
+              <>
+                <h1>Get a new sign-in link</h1>
+                <p>
+                  Run this command in your terminal to reopen the dashboard.
+                  Each link works only once.
+                </p>
+                <code>
+                  <SquareTerminal size={17} />
+                  forge open
+                </code>
+              </>
+            )}
+          </div>
+        </div>
+      </main>
+    );
+  }
   return (
     <div className="shell">
       <a className="skip" href="#main">
@@ -131,27 +181,7 @@ export function AppShell() {
         </header>
         <main id="main" tabIndex={-1}>
           {logout.isError && <p role="alert">Could not sign out. Try again.</p>}
-          {locked ? (
-            <div className="empty signin">
-              <img src="/forge.svg" alt="" width="62" />
-              <h1>Forge CI</h1>
-              {session.data?.github ? (
-                <>
-                  <p>Sign in to view your repositories.</p>
-                  <a className="sign-in" href="/api/v1/auth/github">
-                    Sign in with GitHub
-                  </a>
-                </>
-              ) : (
-                <p>
-                  Your sign-in link has expired. Run <code>forge open</code> on
-                  your computer to get a new one.
-                </p>
-              )}
-            </div>
-          ) : (
-            <Outlet />
-          )}
+          <Outlet />
         </main>
       </div>
     </div>
