@@ -196,7 +196,7 @@ def runner_flags(
         f"--memory-swap={memory}m",
         f"--shm-size={shm_mb}m",
         "--tmpfs",
-        f"/tmp:rw,nosuid,nodev,size={tmp_mb}m,mode=1777",
+        f"/tmp:rw,exec,nosuid,nodev,size={tmp_mb}m,mode=1777",
         "--ulimit=core=0",
         f"--volume=forge-cache-{project}:/cache",
         *(f"--env={key}=/cache/{folder}" for key, folder in CACHE_ENV.items()),

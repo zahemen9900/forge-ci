@@ -97,7 +97,7 @@ def test_configuration_is_not_an_argument() -> None:
     args = runner_flags("forge-x", "image", 11, 2, 4096)
     assert args[-3] == RUNNER_START and "--memory-swap=4096m" in args
     assert "--shm-size=1024m" in args
-    assert "--tmpfs" in args and any(a.startswith("/tmp:rw,nosuid,nodev,size=") for a in args)
+    assert "--tmpfs" in args and any(a.startswith("/tmp:rw,exec,nosuid,nodev,size=") for a in args)
     assert "--env=GOCACHE=/cache/go-build" in args
     assert "--env=NODE_COMPILE_CACHE=/cache/node-compile" in args
     assert "--env=TURBO_CACHE_DIR=/cache/turbo" in args
