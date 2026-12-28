@@ -17,7 +17,7 @@ Anyone who can push a workflow to an enabled repository can run commands in a jo
 | A job reads the GitHub key | A separate account holds it. A job gets a configuration that works once. |
 | One repository reads another's cache | Each has its own cache volume. |
 | Someone opens the dashboard | The API listens on loopback only. A one-use link sent over SSH signs you in and expires in two minutes. |
-| Someone opens a hosted dashboard | GitHub sign-in with PKCE, limited to listed accounts. Roles are checked on every request. Browser writes need an origin and CSRF check. |
+| Someone opens a hosted dashboard | GitHub sign-in with PKCE, limited to listed accounts. Sign-in lasts seven days, and roles are checked on every request. Browser writes need an origin and CSRF check. |
 
 Jobs may use `sudo` inside their container, because workflows expect it. That user maps to an unprivileged account on the host.
 

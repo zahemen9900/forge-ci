@@ -22,6 +22,8 @@ from .settings import GitHub, Project
 router = APIRouter(prefix="/api/v1")
 SESSION = "__Host-forge"
 LOGIN = "__Host-forge-login"
+# Roles are still checked on every request, so a long session keeps no lost access.
+SESSION_SECONDS = 7 * 24 * 3600
 # Browsers scope this cookie to the loopback host. It never leaves the SSH tunnel.
 LOCAL = "forge-local"
 LOOPBACK = re.compile(r"(127\.0\.0\.1|localhost)(:[0-9]{1,5})?")
@@ -242,12 +244,19 @@ def callback(request: Request, state: str, code: str) -> RedirectResponse:
         )
         db.execute(
             text("INSERT INTO sessions VALUES (:digest,:user,:login,:expires,NULL)"),
-            dict(digest=digest(token), user=uid, login=login, expires=int(time.time()) + 28800),
+            dict(
+                digest=digest(token),
+                user=uid,
+                login=login,
+                expires=int(time.time()) + SESSION_SECONDS,
+            ),
         )
         audit(db, uid, "login")
     response = RedirectResponse("/pulls", 303)
     response.delete_cookie(LOGIN, secure=True, httponly=True)
-    response.set_cookie(SESSION, token, max_age=28800, secure=True, httponly=True, samesite="lax")
+    response.set_cookie(
+        SESSION, token, max_age=SESSION_SECONDS, secure=True, httponly=True, samesite="lax"
+    )
     return response
 
 
@@ -332,13 +341,13 @@ def local(request: Request, token: str) -> RedirectResponse:
                 digest=digest(session),
                 user=row["user_id"],
                 login=row["login"],
-                expires=now + 28800,
+                expires=now + SESSION_SECONDS,
                 origin=where,
             ),
         )
         audit(db, row["user_id"], "login.local")
     response = RedirectResponse("/runs", 303)
-    response.set_cookie(LOCAL, session, max_age=28800, httponly=True, samesite="strict")
+    response.set_cookie(LOCAL, session, max_age=SESSION_SECONDS, httponly=True, samesite="strict")
     return response
 
 

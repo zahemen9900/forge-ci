@@ -1,5 +1,6 @@
 import hmac
 import json
+import time
 from uuid import uuid4
 
 import pytest
@@ -231,6 +232,7 @@ def login(client, uid=42, wrong=False):
         return
     assert result.status_code == 303
     assert "HttpOnly" in result.headers["set-cookie"] and "Secure" in result.headers["set-cookie"]
+    assert "Max-Age=604800" in result.headers["set-cookie"]
     assert client.get(url, follow_redirects=False).status_code == 403
     session = client.get("/api/v1/session").json()
     return {"X-CSRF-Token": session["csrf"], "Origin": settings.public_base_url}
@@ -429,3 +431,13 @@ def test_shared_cooldown(client):
         db.execute(text("UPDATE deliveries SET due=0"))
     assert reconcile(client)
     assert reconcile(client)
+
+
+def test_sign_in_lasts_seven_days(client):
+    login(client)
+    with client.app.state.engine.begin() as db:
+        left = db.scalar(text("SELECT max(expires) FROM sessions")) - time.time()
+        assert 7 * 86400 - 60 < left <= 7 * 86400
+        assert client.get("/api/v1/projects").status_code == 200
+        db.execute(text("UPDATE sessions SET expires=:now"), {"now": int(time.time())})
+    assert client.get("/api/v1/projects").status_code == 401

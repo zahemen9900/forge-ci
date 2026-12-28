@@ -290,6 +290,7 @@ def test_local_link(forge):
         assert response.status_code == 303 and response.headers["location"] == "/runs"
         assert "HttpOnly" in response.headers["set-cookie"]
         assert "samesite=strict" in response.headers["set-cookie"].lower()
+        assert "Max-Age=604800" in response.headers["set-cookie"]
         assert local.get(link).status_code == 403
         session = local.get("/api/v1/session").json()
         assert session["login"] == "owner"
