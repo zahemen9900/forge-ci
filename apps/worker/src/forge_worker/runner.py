@@ -4,6 +4,7 @@ import os
 import re
 import socket
 import sys
+import traceback
 from typing import Protocol
 
 import httpx
@@ -87,7 +88,12 @@ class Runner:
         except Exception as exc:
             # Docker's own message. The job's configuration is never an argument.
             detail = (getattr(exc, "stderr", None) or b"").decode(errors="replace").strip()
-            print(f"Runner failed: {type(exc).__name__} {detail[-600:]}", file=sys.stderr)
+            # Name the check that failed. `require` itself says nothing.
+            steps = [f for f in traceback.extract_tb(exc.__traceback__) if f.name != "require"]
+            where = f"{steps[-1].name}:{steps[-1].lineno} {steps[-1].line}"
+            print(
+                f"Runner failed: {type(exc).__name__} at {where} {detail[-600:]}", file=sys.stderr
+            )
             sys.stderr.flush()
         finally:
             try:

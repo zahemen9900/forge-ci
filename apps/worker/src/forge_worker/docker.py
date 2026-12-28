@@ -338,18 +338,9 @@ class Docker:
         cpu, memory = limits.budget()
         self.prepare_cache(project, image)
 
-        def verified() -> bytes:
-            for _ in range(150):
-                check()
-                try:
-                    found = json.loads(self.call("container", "inspect", name))[0]
-                    if found["State"]["Running"]:
-                        break
-                except subprocess.CalledProcessError:
-                    pass
-                time.sleep(0.2)
-            else:
-                raise ValueError("container did not start")
+        def verify() -> None:
+            found = json.loads(self.call("container", "inspect", name))[0]
+            require(found["State"]["Running"])
             host = found["HostConfig"]
             require(not host["Privileged"] and not host["Devices"])
             volume = f"forge-cache-{project}"
@@ -357,6 +348,19 @@ class Docker:
             require(all(m["Type"] == "volume" and m["Name"] == volume for m in mounts))
             require(sorted(m["Destination"] for m in mounts) == sorted(CACHE_TARGETS))
             limits.verify_runner(found["State"]["Pid"], found["Id"], cpu, memory, RUNNER_PIDS)
+
+        def verified() -> bytes:
+            # Docker can report a container as running shortly before its limits apply.
+            # The container waits for this return value, so no job starts unverified.
+            for attempt in range(150):
+                check()
+                try:
+                    verify()
+                    break
+                except (ValueError, OSError, subprocess.CalledProcessError):
+                    if attempt == 149:
+                        raise
+                time.sleep(0.2)
             return config.encode() + b"\n"
 
         command = self.cli(*runner_flags(name, image, project, cpu, memory))
