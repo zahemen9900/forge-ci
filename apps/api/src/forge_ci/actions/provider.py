@@ -22,7 +22,7 @@ def when(value: Any) -> int | None:
 class GitHubActions:
     """One instance per process. Unchanged polls return 304 and cost no rate limit."""
 
-    def __init__(self, http: httpx.Client, signer: Callable[[], str]):
+    def __init__(self, http: httpx.Client, signer: Callable[[Project], str]):
         self.http = http
         self.signer = signer
         self.tokens: dict[int, tuple[float, str]] = {}
@@ -36,7 +36,7 @@ class GitHubActions:
             data = checked(
                 self.http.post(
                     f"{API}/app/installations/{p.installation}/access_tokens",
-                    headers={"Authorization": "Bearer " + self.signer()},
+                    headers={"Authorization": "Bearer " + self.signer(p)},
                     json={"repository_ids": [p.id], "permissions": PERMISSIONS},
                 )
             )
@@ -143,3 +143,48 @@ class GitHubActions:
         # A finished one-use runner has already been removed by GitHub.
         if response.status_code not in (204, 404):
             checked(response)
+
+    def logs(self, p: Project, job: int, step: int | None = None) -> tuple[str, bool]:
+        """Read one short-lived download without forwarding App credentials."""
+        suffix = f"/steps/{step}" if step is not None else ""
+        url = f"{API}/repos/{p.name}/actions/jobs/{job}{suffix}/logs"
+        response = self.http.get(
+            url, headers={"Authorization": "Bearer " + self.token(p)}, follow_redirects=False
+        )
+        if response.status_code != 302:
+            raise SyncFailure("unavailable")
+        target = httpx.URL(response.headers["location"])
+        if (
+            target.scheme != "https"
+            or target.userinfo
+            or target.port is not None
+            or not target.host.endswith(
+                (
+                    ".blob.core.windows.net",
+                    ".actions.githubusercontent.com",
+                    ".githubusercontent.com",
+                )
+            )
+        ):
+            raise SyncFailure("unexpected_download")
+        # A standalone request avoids the original Authorization and all client cookies.
+        request = httpx.Request("GET", target, headers={"Accept-Encoding": "identity"})
+        download = self.http.send(request, auth=None, stream=True, follow_redirects=False)
+        limit = 512 * 1024
+        try:
+            if (
+                download.status_code != 200
+                or download.headers.get("content-encoding", "identity") != "identity"
+            ):
+                raise SyncFailure("unavailable")
+            raw = bytearray()
+            for chunk in download.iter_bytes(16384):
+                raw.extend(chunk)
+                if len(raw) > limit:
+                    break
+            truncated = len(raw) > limit
+            if truncated:
+                raw = raw[:limit].rpartition(b"\n")[0]
+            return raw.decode("utf-8-sig", errors="replace"), truncated
+        finally:
+            download.close()

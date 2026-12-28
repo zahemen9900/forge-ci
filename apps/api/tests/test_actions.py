@@ -106,7 +106,7 @@ def forge(client):
     fake = FakeGitHub()
     with TestClient(create_app(cfg), base_url="https://ci.example.test") as api:
         with httpx.Client(transport=httpx.MockTransport(fake)) as http:
-            api.app.state.actions_api = GitHubActions(http, lambda: "app-jwt")
+            api.app.state.actions_api = GitHubActions(http, lambda p: "app-jwt")
             api.fake = fake
             yield api
 
@@ -366,3 +366,62 @@ def test_dashboard_files(tmp_path):
             "/..%2f..%2fetc/passwd.x",
         ):
             assert api.get(path).status_code == 404
+
+
+def test_actions_detail_scopes_steps_and_log_download(forge):
+    forge.fake.add(1)
+    poll(forge)
+    login(forge)
+    path = PROJECT + "/actions/1"
+    assert forge.get(PROJECT + "/actions/2").status_code == 404
+    raw = forge.fake.jobs[1]
+    raw["steps"] = [dict(number=1, name="Unit tests", status="in_progress", conclusion=None)]
+    data = forge.get(path).json()
+    assert data["steps"][0]["name"] == "Unit tests"
+    assert data["log_state"] == "pending"
+    raw.update(status="completed", conclusion="success")
+    provider = forge.app.state.actions_api
+
+    def github(req):
+        if req.url.host == "fixture.blob.core.windows.net":
+            assert "authorization" not in req.headers and "cookie" not in req.headers
+            return httpx.Response(200, content=b"Test output\nTOKEN=redact-me\n<script>\n")
+        if req.url.path.endswith("/logs"):
+            return httpx.Response(
+                302, headers={"location": "https://fixture.blob.core.windows.net/log?sig=private"}
+            )
+        return forge.fake(req)
+
+    with httpx.Client(transport=httpx.MockTransport(github)) as client:
+        provider.http = client
+        result = forge.get(path)
+        assert result.status_code == 200 and result.json()["log_state"] == "available"
+        assert "Test output" in result.text and "redact-me" not in result.text
+        assert "sig=private" not in result.text
+        raw["run_id"] = 99
+        assert forge.get(path).status_code == 409
+        forge.fake.private = False
+        assert forge.get(path).status_code == 403
+
+
+def test_unsafe_download_is_never_followed(forge):
+    forge.fake.add(1)
+    poll(forge)
+    login(forge)
+    raw = forge.fake.jobs[1]
+    raw.update(status="completed", steps=[dict(number=1, name="check", status="completed")])
+
+    def github(req):
+        assert req.url.host == "api.github.com"
+        if req.url.path.endswith("/steps/1/logs"):
+            return httpx.Response(
+                302, headers={"location": "https://wrong.invalid/log?token=secret"}
+            )
+        return forge.fake(req)
+
+    with httpx.Client(transport=httpx.MockTransport(github)) as client:
+        forge.app.state.actions_api.http = client
+        assert forge.get(PROJECT + "/actions/1?step=2").status_code == 404
+        result = forge.get(PROJECT + "/actions/1?step=1")
+        assert result.json()["log_state"] == "unavailable"
+        assert "secret" not in result.text

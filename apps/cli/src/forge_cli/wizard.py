@@ -1,6 +1,5 @@
 """Ask for everything `forge connect` needs, so nobody has to remember its options."""
 
-import argparse
 import re
 import shlex
 from collections.abc import Callable
@@ -149,13 +148,24 @@ def limits(check: Callable[[list[str]], dict[str, str]]) -> tuple[dict[str, str]
     return found, options
 
 
-def owner(name: str) -> argparse.Namespace:
-    """Answers for `forge github`."""
-    answers = argparse.Namespace(name=name, organization=None, admin=None, public_url=None)
-    if ui.choose("Who owns the repositories?", ["My own GitHub account", "An organization"]):
-        answers.organization = ui.ask("Organization name", account)
-        answers.admin = ui.ask("Your own GitHub username, to manage Forge", account)
-    return answers
+def owners() -> list[str | None]:
+    choice = ui.choose(
+        "Which repositories would you like to connect?",
+        [
+            "My personal repositories",
+            "Organization repositories",
+            "Both personal and organization repositories",
+        ],
+    )
+    result: list[str | None] = [] if choice == 1 else [None]
+    if choice:
+        while True:
+            name = ui.ask("Organization name", account)
+            if name.lower() not in {v.lower() for v in result if v}:
+                result.append(name)
+            if not ui.yes("Add another organization?", default=False):
+                break
+    return result
 
 
 def account(text: str) -> str:

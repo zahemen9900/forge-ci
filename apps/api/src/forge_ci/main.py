@@ -15,6 +15,7 @@ from .actions.state import watch
 from .api.errors import error_response
 from .api.health import router
 from .api.middleware import RequestIdMiddleware
+from .api.server import router as server_router
 from .config import Settings
 from .database.engine import create_db_engine, create_session_factory
 from .github import auth, inbox, projects
@@ -33,7 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         # Separate clients keep the poller and worker requests independent.
         with httpx.Client(timeout=15, trust_env=False) as http:
-            api = GitHubActions(http, lambda: app_jwt(github))
+            api = GitHubActions(http, lambda p: app_jwt(github.signing_app(p)))
             while True:
                 delay, failures = await asyncio.to_thread(watch, engine, github, actions, api)
                 app.state.actions_failures = failures
@@ -47,7 +48,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if github and github.private_key:
             tasks.append(asyncio.create_task(consume(engine, settings)))
             if settings.actions:
-                app.state.actions_api = GitHubActions(client, lambda: app_jwt(github))
+                app.state.actions_api = GitHubActions(
+                    client, lambda p: app_jwt(github.signing_app(p))
+                )
                 tasks.append(asyncio.create_task(poll_actions(app)))
         try:
             yield
@@ -76,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for exc in (RequestValidationError, HTTPException, Exception):
         app.add_exception_handler(exc, error_response)
     app.include_router(router)
+    app.include_router(server_router)
     app.include_router(inbox.router)
     app.include_router(auth.router)
     app.include_router(projects.router)

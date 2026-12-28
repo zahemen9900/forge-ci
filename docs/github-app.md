@@ -4,12 +4,20 @@
 
 | Permission | Why |
 |---|---|
-| Actions: read | List jobs and their results |
+| Actions: read | Read jobs, steps and log output |
 | Administration: write | GitHub requires this to add a repository runner |
 | Pull requests: read | Show open pull requests |
 | Metadata: read | Required by GitHub |
 
 Each token Forge CI requests covers one repository. The dashboard's pull request reads ask for pull request access only. Webhooks are off because the VPS polls. The automated tests use a simulated GitHub.
+
+## Personal and organization repositories
+
+1. Run `forge github` in a terminal. Choose personal repositories, organizations or both. Enter each organization name separately. For an organization-only setup, give your personal GitHub username as the Forge administrator.
+2. Complete the browser prompts for each owner. Select only private repositories whose contributors you trust. If an organization requires approval, run `forge repos` after approval.
+3. Later, use `forge github --organization NAME` to add another organization. For an existing app, change the selected repositories in GitHub's installation settings and run `forge repos`.
+
+Each owner has a separate private app and signing key. The first app remains responsible for hosted sign-in and optional webhooks. Additional apps use polling. All repositories share the VPS and runner slot. The original administrator manages all installations. Organization membership by itself grants no dashboard access. Refresh replaces the repository list only after reading every installation successfully. Public, suspended and deselected repositories are excluded.
 
 ## Manual configuration
 

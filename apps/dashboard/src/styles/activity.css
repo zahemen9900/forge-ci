@@ -630,3 +630,133 @@ body:has(dialog[open]) {
     margin-left: 3px;
   }
 }
+.run-meta,
+.log-header,
+.output-tools,
+.output h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.run-meta {
+  color: var(--sub);
+  font-size: 12px;
+  margin: 0 0 18px;
+}
+.run-meta code {
+  background: var(--rail);
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.output .spread {
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.output .step-list .step-toggle {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-top: 1px solid var(--edge);
+  border-radius: 0;
+  padding: 10px 4px;
+  font-size: 13px;
+}
+.step-list .step-toggle > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.ci .step-toggle[aria-expanded="true"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.step-toggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.step-output:not([hidden]) {
+  padding: 0 8px 14px;
+  border-left: 2px solid var(--orange);
+  display: flow-root;
+}
+.step-output button:disabled {
+  opacity: 1;
+}
+.log-loading {
+  animation: show-loading 0s 180ms backwards;
+}
+@keyframes show-loading {
+  from {
+    opacity: 0;
+  }
+}
+.step-output .log-header {
+  margin-top: 10px;
+}
+.step-list .badge {
+  font-size: 11px;
+}
+.step-list .step-toggle > code {
+  color: var(--sub);
+  font-size: 11px;
+}
+.log-header {
+  margin: 18px 0 10px;
+}
+.log-header h3 {
+  margin-right: auto;
+}
+.output-tools input {
+  flex: 1;
+  min-width: 80px;
+  font-size: 13px;
+}
+.output-tools {
+  margin-bottom: 10px;
+}
+.output .log-header button,
+.output-tools button {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+.output .log-note {
+  background: var(--rail);
+  padding: 14px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.inspector details {
+  margin-top: 16px;
+}
+.ci .inspector summary {
+  color: var(--ink);
+  font-weight: 550;
+  font-size: 14px;
+}
+.inspector .output pre {
+  font:
+    12px/1.7 Mono,
+    monospace;
+  max-height: 340px;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.split {
+  align-items: start;
+}
+.split .job-list {
+  position: sticky;
+  top: 10px;
+}
+.job-board.split {
+  overflow: clip;
+}
+@media (max-width: 750px) {
+  .split .job-list {
+    position: static;
+  }
+  .step-list .step-toggle > code {
+    display: none;
+  }
+}

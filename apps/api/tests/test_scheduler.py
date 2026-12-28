@@ -310,3 +310,29 @@ def test_junit(report, expected):
             junit(report)
     else:
         assert tuple(json.loads(junit(report)).values()) == expected
+
+
+def test_server_metrics_require_project_admin(forge):
+    url = "/api/v1/projects/11/server"
+    assert forge.get(url).status_code == 401
+    login(forge, 44)
+    assert forge.get(url).status_code == 403
+    login(forge)
+    assert forge.get("/api/v1/projects/999/server").status_code == 404
+    response = forge.get(url)
+    assert response.status_code == 200
+    assert "no-store" in response.headers["cache-control"]
+    metrics = response.json()
+    assert metrics["disk_total"] >= metrics["disk_free"] > 0
+    assert metrics["system"]
+    assert set(metrics) == {
+        "system",
+        "architecture",
+        "uptime",
+        "cpus",
+        "load",
+        "disk_free",
+        "disk_total",
+        "memory_available",
+        "memory_total",
+    }

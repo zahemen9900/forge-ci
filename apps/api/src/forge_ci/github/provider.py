@@ -8,7 +8,7 @@ import httpx
 import jwt
 
 from .inbox import label, positive, sha
-from .settings import GitHub, Project
+from .settings import Project, SigningApp
 
 API = "https://api.github.com"
 logger = logging.getLogger("uvicorn.error")
@@ -20,7 +20,7 @@ class SyncFailure(Exception):
         self.delay = delay
 
 
-def app_jwt(cfg: GitHub) -> str:
+def app_jwt(cfg: SigningApp) -> str:
     if not cfg.private_key:
         raise SyncFailure("missing_key")
     now = int(time.time())

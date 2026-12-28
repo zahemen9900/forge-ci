@@ -27,6 +27,8 @@ forge
 
 It asks how you log in to your VPS, shows what CI would be allowed to use, installs after you agree, connects GitHub in your browser and opens the dashboard. Paste an address or your whole `ssh` command. Run `forge` again to see the commands you need day to day.
 
+Choose **Both personal and organization repositories** to connect your account and one or more organizations. Approve each private app in the browser. To add another owner later, run `forge github`. Existing repositories stay connected. For an older installation, upgrade the CLI and VPS together with `forge setup` before adding owners.
+
 Then change one line in a workflow:
 
 ```yaml
@@ -39,12 +41,17 @@ Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm
 |---|---|
 | `forge open` | Open the dashboard on your computer |
 | `forge setup` | Go through setup again to upgrade, change limits or use another VPS |
+| `forge github` | Add a personal account or organizations and select repositories |
 | `forge repos` | Refresh the list after you change the app's repositories on GitHub |
 | `forge status` | Show services and recent messages |
 | `forge host cloudflare` or `forge host vercel` | Prepare a [hosted dashboard](docs/hosting.md) with GitHub sign-in |
 | `forge uninstall` | Remove Forge CI. Add `--purge` to delete history and credentials too. |
 
 For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --yes` installs without questions, and `forge github` connects GitHub. `forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. The runner disk keeps its first size.
+
+## Inspect a job
+
+Open **Runs** and choose a job. Select a step for its output or **All logs** for the whole job. Search and download operate on the displayed preview. While the job runs, Forge checks GitHub every 15 seconds. If the log is still processing or has expired, the link to GitHub stays available.
 
 ## Limits of this version
 

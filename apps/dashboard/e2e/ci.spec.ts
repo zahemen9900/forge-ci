@@ -342,3 +342,116 @@ test("run lifecycle, stream resume, paginated history, worker controls and proje
   await expect(button("Resume")).toHaveCount(0);
   await expect(button("Drain")).toHaveCount(0);
 });
+
+test("Actions steps expand inline and collapse back to the job log", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.route("**/projects/11/actions", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        runs_on: ["self-hosted"],
+        failure: null,
+        jobs: [
+          {
+            id: 1,
+            name: "Build",
+            workflow: "CI",
+            sha,
+            branch: "main",
+            created,
+            started: created,
+            completed: created + 10,
+            status: "completed",
+            conclusion: "success",
+            runnable: true,
+            url: "https://github.com/acme/retrieval/actions/runs/1/job/1",
+          },
+        ],
+      },
+    }),
+  );
+  let release!: () => void;
+  const response = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/projects/11/actions/1*", async (route) => {
+    const step = new URL(route.request().url()).searchParams.get("step");
+    if (step === "1") await response;
+    return route.fulfill({
+      json: {
+        steps: ["Set up job", "Checkout"].map((name, i) => ({
+          name,
+          number: i + 1,
+          status: "completed",
+          conclusion: "success",
+        })),
+        logs: step ? "Output for " + step : "Full job output",
+        log_state: "available",
+      },
+    });
+  });
+  await page.goto("/runs?project=11");
+  const setup = page.getByRole("button", { name: /Set up job/ });
+  await setup.click();
+  await expect(setup).toHaveAttribute("aria-expanded", "true");
+  const panel = setup.locator("+ div");
+  await expect(panel.getByRole("status")).toBeAttached();
+  const before = await panel.boundingBox();
+  release();
+  await expect(panel.locator("pre")).toHaveText("Output for 1");
+  expect(await panel.boundingBox()).toEqual(before);
+  const checkout = page.getByRole("button", { name: /Checkout/ });
+  await checkout.press("Enter");
+  await expect(setup).toHaveAttribute("aria-expanded", "false");
+  await expect(checkout.locator("+ div pre")).toHaveText("Output for 2");
+  await checkout.click();
+  await expect(page.getByText("Full job output")).toBeVisible();
+});
+
+test("server details refresh for admins and stay private for viewers", async ({
+  page,
+}) => {
+  await fixture(page);
+  let requests = 0;
+  await page.route("**/projects/*/server", (route) =>
+    route.fulfill({
+      json: {
+        system: "Linux",
+        architecture: "x86_64",
+        cpus: 8,
+        load: ++requests,
+        uptime: 86400,
+        disk_total: 2 ** 30,
+        disk_free: 2 ** 29,
+        memory_total: null,
+        memory_available: null,
+      },
+    }),
+  );
+  await page.goto("/runs?project=11");
+  await expect(
+    page.getByText("administrator", { exact: true }).first(),
+  ).toBeVisible();
+  expect(requests).toBe(0);
+  const button = page.getByRole("button", { name: "View server details" });
+  await button.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Server details" });
+  await expect(dialog.getByText("Linux · x86_64")).toBeVisible();
+  await expect(dialog.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    String(2 ** 29),
+  );
+  await dialog.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(() => requests).toBe(2);
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await page.goto("/runs?project=12");
+  await expect(page.getByText("viewer", { exact: true }).first()).toBeVisible();
+  await button.click();
+  await expect(
+    dialog.getByText(/available to project administrators/),
+  ).toBeVisible();
+  expect(requests).toBe(2);
+});

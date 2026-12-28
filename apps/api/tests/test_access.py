@@ -17,7 +17,7 @@ PUBLIC = {
     ("GET", "/api/v1/auth/local"),
     ("GET", "/{path:path}"),
 }
-VALUES = dict(project_id="11", number="1", action="cancel", key_id="a" * 32)
+VALUES = dict(job_id="5", project_id="11", number="1", action="cancel", key_id="a" * 32)
 QUERY = dict(project_id=11, attempt_id="b" * 32)
 WORKER = dict(capabilities=["linux"], ready=True, free_mb=1, reason="ok")
 BODIES = {

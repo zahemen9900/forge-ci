@@ -13,7 +13,8 @@ import {
   Timer,
   GitCommitHorizontal,
 } from "lucide-react";
-import { jobStatus, stamp, type ActionsJob } from "../../api/ci";
+import { jobStatus, stamp, type ActionsJob, type Scope } from "../../api/ci";
+import { ActionOutput } from "./ActionOutput";
 import { Badge } from "../../components/ProjectPage";
 import { Terrain } from "../../components/Terrain";
 
@@ -128,7 +129,15 @@ export function Performance({ jobs, now, inspect }: Props) {
   );
 }
 
-export function Inspector({ job, now }: { job: ActionsJob; now: number }) {
+export function Inspector({
+  job,
+  now,
+  scope,
+}: {
+  job: ActionsJob;
+  now: number;
+  scope?: Scope;
+}) {
   const [message, setMessage] = useState("");
   const time = elapsed(job, now);
   const state = jobStatus(job);
@@ -178,16 +187,21 @@ export function Inspector({ job, now }: { job: ActionsJob; now: number }) {
           </dd>
         </div>
       </dl>
-      <h3>Job activity</h3>
-      <ol>
-        {events.map(([name, date], i) => (
-          <li key={name}>
-            <Dot status={i === events.length - 1 ? state : "succeeded"} />
-            {name}
-            {date !== null && <small>{stamp(date)}</small>}
-          </li>
-        ))}
-      </ol>
+      {scope && state !== "queued" && state !== "blocked" && (
+        <ActionOutput job={job} scope={scope} />
+      )}
+      <details open={state === "queued" || state === "blocked"}>
+        <summary>Job activity</summary>
+        <ol>
+          {events.map(([name, date], i) => (
+            <li key={name}>
+              <Dot status={i === events.length - 1 ? state : "succeeded"} />
+              {name}
+              {date !== null && <small>{stamp(date)}</small>}
+            </li>
+          ))}
+        </ol>
+      </details>
       {state === "blocked" && (
         <p>
           Not picked up: it comes from a fork or asks for a label this VPS does
@@ -201,6 +215,7 @@ export function Inspector({ job, now }: { job: ActionsJob; now: number }) {
   );
 }
 export function JobDialog({
+  scope,
   job,
   now,
   close,
@@ -208,6 +223,7 @@ export function JobDialog({
   job: ActionsJob;
   now: number;
   close: () => void;
+  scope?: Scope;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -234,7 +250,7 @@ export function JobDialog({
           <X size={17} />
         </button>
       </div>
-      <Inspector job={job} now={now} />
+      <Inspector scope={scope} job={job} now={now} />
     </dialog>
   );
 }

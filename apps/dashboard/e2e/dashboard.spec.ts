@@ -242,6 +242,26 @@ test("Summit chart inspects timed jobs, preserves repository and respects saved 
       },
       projects: [{ id: 17, name: "acme/app", role: "viewer", active: true }],
       "projects/17/actions": { enabled: true, jobs, runs_on: ["forge"] },
+      "projects/17/actions/2": {
+        runner: "ubuntu-01",
+        labels: ["linux"],
+        steps: [
+          {
+            number: 1,
+            name: "Check styles",
+            status: "completed",
+            conclusion: "failure",
+            started: null,
+            completed: null,
+          },
+        ],
+        logs:
+          new URL(route.request().url()).searchParams.get("step") === "1"
+            ? "Step output"
+            : "Start job\n<em>Failure</em>",
+        log_state: "available",
+        truncated: false,
+      },
       storage: { cache: 10, logs: 0, artifacts: 0 },
     };
     return route.fulfill({ json: data[path] ?? [] });
@@ -259,6 +279,12 @@ test("Summit chart inspects timed jobs, preserves repository and respects saved 
   const modal = page.getByRole("dialog");
   await expect(modal.getByRole("link")).toHaveAttribute("href", jobs[1].url);
   await expect(modal.getByText("5s", { exact: true })).toBeVisible();
+  const output = modal.getByLabel("Job log output");
+  await expect(output).toContainText("<em>Failure</em>");
+  await modal.getByLabel("Search job logs").fill("failure");
+  await expect(output).not.toContainText("Start job");
+  await modal.getByRole("button", { name: /Check styles/ }).click();
+  await expect(output).toHaveText("Step output");
   await page.keyboard.press("Escape");
   await expect(modal).toHaveCount(0);
   await expect(bar).toBeFocused();

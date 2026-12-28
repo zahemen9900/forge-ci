@@ -64,13 +64,13 @@ function History(scope: Scope) {
   const enabled = actions.data?.enabled ? actions.data : undefined;
   // Native pipelines are optional. Hide them until someone uses one.
   if (enabled && !runs?.length && !requested)
-    return <ActionsJobs data={enabled} split />;
+    return <ActionsJobs scope={scope} data={enabled} split />;
   return (
     <>
       {actions.isError ? (
         <p role="alert">Unable to load GitHub Actions jobs.</p>
       ) : (
-        enabled && <ActionsJobs data={enabled} split />
+        enabled && <ActionsJobs scope={scope} data={enabled} split />
       )}
       {canWrite && (
         <div className="new-run">

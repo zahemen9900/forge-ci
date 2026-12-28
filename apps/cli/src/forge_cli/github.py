@@ -133,4 +133,4 @@ def exchange(http: httpx.Client, code: str, admin: str | None) -> dict[str, Any]
             raise Failure("Name the person who will manage Forge CI: --admin their-login")
         app["admin"] = {"id": user.json()["id"], "login": user.json()["login"]}
     keep = ("id", "client_id", "client_secret", "webhook_secret", "pem", "html_url", "admin")
-    return {key: app[key] for key in keep}
+    return {key: app[key] for key in keep} | {"account": owner["login"]}
