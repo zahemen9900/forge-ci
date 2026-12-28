@@ -123,6 +123,14 @@ def test_limits_keep_the_last_working_answer(monkeypatch, capsys):
     assert "1 to 2 cores" in capsys.readouterr().out
 
 
+def test_an_installed_server_is_not_asked_for_a_disk_size(monkeypatch, capsys):
+    facts = dict(line.split("=", 1) for line in FACTS.splitlines()) | {"installed": "yes"}
+    answers(monkeypatch, "n", "", "", "50", "")
+    _, options = wizard.limits(lambda _: facts)
+    assert options == ["--cpus=2", "--memory-mb=5330", "--reserve-mb=51200"]
+    assert "keeps its size" in capsys.readouterr().out
+
+
 def run_setup(monkeypatch, home, installer):
     fake_ssh(
         monkeypatch,

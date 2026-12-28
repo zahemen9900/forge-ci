@@ -47,7 +47,7 @@ Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm
 | `forge host cloudflare` or `forge host vercel` | Prepare a [hosted dashboard](docs/hosting.md) with GitHub sign-in |
 | `forge uninstall` | Remove Forge CI. Add `--purge` to delete history and credentials too. |
 
-For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --yes` installs without questions, and `forge github` connects GitHub. `forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. The runner disk keeps its first size.
+For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --yes` installs without questions, and `forge github` connects GitHub. `forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. It keeps the limits you do not change, and the runner disk keeps its first size.
 
 ## Inspect a job
 

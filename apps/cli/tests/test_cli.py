@@ -369,3 +369,46 @@ def test_the_runner_disk_really_holds_its_space(tmp_path):
     assert old.stat().st_blocks * 512 >= size
     assert old.stat().st_size == size
     assert old.read_bytes()[:4] == b"kept"
+
+
+def test_upgrading_starts_from_the_limits_in_use(tmp_path):
+    script = str(cli.REMOTE / "install.sh")
+    functions = subprocess.run(
+        ["sed", "-n", "/^clamp() {/,/^}/p;/^saved() {/,/^}/p;/^facts() {/,/^}/p", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    image = tmp_path / "runner.img"
+
+    def facts(cpus=8, **given):
+        shell = f"""set -euo pipefail
+nproc() {{ echo {cpus}; }}
+{functions}
+facts
+echo "$CPU $MEMORY $STORE_GB $RESERVE"
+"""
+        done = subprocess.run(
+            ["bash", "-c", shell],
+            env={"PATH": "/usr/bin:/bin", "IMAGE": str(image), "ETC": str(tmp_path)}
+            | {"UNITS": str(tmp_path)}
+            | given,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.split()
+
+    suggested = facts()
+    with image.open("wb") as file:
+        file.truncate(23 * 1024**3)
+    (tmp_path / "forgeci.slice").write_text("[Slice]\nCPUQuota=300%\nMemoryMax=1100M\n")
+    (tmp_path / "worker.env").write_text("FORGE_WORKER_DISK_RESERVE_MB=51200\n")
+    assert facts() == ["3", "1100", "23", "51200"] != suggested
+    # New answers win, except for the disk, which keeps its first size.
+    given = facts(CPU="2", MEMORY="1200", STORE_GB="40", RESERVE="6000")
+    assert given == ["2", "1200", "23", "6000"]
+    # A VPS that became smaller gets limits that fit it again.
+    assert facts(cpus=4)[0] == "2"
+    (tmp_path / "forgeci.slice").write_text("MemoryMax=99999999M\n")
+    assert facts()[:2] == suggested[:2]
