@@ -16,6 +16,7 @@ import tarfile
 import time
 import webbrowser
 import zipfile
+from collections import Counter
 from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, distribution
 from importlib.resources import files
@@ -32,6 +33,7 @@ INSTALL_URL = re.compile(r"https://github[.]com/apps/[A-Za-z0-9_-]+/installation
 REMOTE = files("forge_cli") / "remote"
 STAGE = ".cache/forge-ci-install"
 DASHBOARD_PORT = 8421
+LISTED = 20
 PLAN = """This will
   - install rootless Docker, updating an existing package only if Docker requires it
   - create two system accounts, one disk file and four services
@@ -279,10 +281,17 @@ def refresh(server: Server) -> list[dict[str, object]]:
     return found
 
 
-def show(found: list[dict[str, object]]) -> bool:
+def show(found: list[dict[str, object]], everything: bool = False) -> bool:
     enabled = [r for r in found if r["private"]]
-    for repo in found:
-        print(f"  {repo['name']}" + ("" if repo["private"] else "  skipped, public repository"))
+    if everything or len(found) <= LISTED:
+        for repo in found:
+            print(f"  {repo['name']}" + ("" if repo["private"] else "  skipped, public repository"))
+    else:
+        for account, total in Counter(owner(r) for r in found).items():
+            ready = sum(owner(r) == account for r in enabled)
+            public = f", {total - ready} public skipped" if total > ready else ""
+            print(f"  {account}  {ready} private{public}")
+        print("\nSee every name: forge repos --all")
     if enabled:
         print("""
 Run a job on your VPS by changing one line in its workflow:
@@ -291,6 +300,10 @@ Run a job on your VPS by changing one line in its workflow:
 Then open the dashboard:
   forge open""")
     return bool(enabled)
+
+
+def owner(repo: dict[str, object]) -> str:
+    return str(repo["name"]).partition("/")[0]
 
 
 def github(args: argparse.Namespace) -> None:
@@ -428,7 +441,7 @@ def private_app(
 
 
 def repos(args: argparse.Namespace) -> None:
-    if not show(refresh(Server.load())):
+    if not show(refresh(Server.load()), args.all):
         print("No private repositories are enabled across your GitHub installations.")
 
 
@@ -532,6 +545,7 @@ def main() -> None:
     p.add_argument("--public-url", help="address of a hosted dashboard, if you have one")
     p.set_defaults(run=github)
     p = commands.add_parser("repos", help="Refresh the enabled repositories")
+    p.add_argument("--all", action="store_true", help="show every name, however many there are")
     p.set_defaults(run=repos)
     p = commands.add_parser("open", help="Open the dashboard on this computer")
     p.add_argument("--local-port", type=int, help=f"default {DASHBOARD_PORT}, or any free port")
