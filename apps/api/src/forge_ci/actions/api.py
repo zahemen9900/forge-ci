@@ -105,6 +105,9 @@ def finish(request: Request, rid: str, body: RunnerResult) -> dict[str, bool]:
     with transaction(request.app.state.engine) as db:
         owned(request, db, rid)
         state.finish(db, rid, body.status)
+    # Wake the poller just after the next whole-second tick so seen > max(ended) passes
+    # immediately for the next queued job instead of waiting a full 10-second poll cycle.
+    request.app.state.wake_actions(1.05)
     return OK
 
 

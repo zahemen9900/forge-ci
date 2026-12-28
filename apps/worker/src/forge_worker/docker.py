@@ -103,8 +103,9 @@ def flags(job: Job) -> list[str]:
 
 
 CACHE_LABEL = "org.forge-ci.cache=v1"
-# Share downloads only. Tools from `setup-*` actions stay in the job, because packages are
-# installed into them and a later job could pass with a dependency it never declared.
+CACHE_SCHEMA = 2
+# Share downloads and incremental build caches only. Tools from `setup-*` actions stay in
+# the container image/layer, so packages installed by one job never leak to the next.
 CACHE_ENV = {
     "npm_config_cache": "npm",
     "npm_config_store_dir": "pnpm",
@@ -112,7 +113,20 @@ CACHE_ENV = {
     "PIP_CACHE_DIR": "pip",
     "UV_CACHE_DIR": "uv",
     "GOMODCACHE": "go",
+    "GOCACHE": "go-build",
     "PLAYWRIGHT_BROWSERS_PATH": "playwright",
+    "NODE_COMPILE_CACHE": "node-compile",
+    "TURBO_CACHE_DIR": "turbo",
+    "COREPACK_HOME": "corepack",
+    "RUFF_CACHE_DIR": "ruff",
+    "MYPY_CACHE_DIR": "mypy",
+    "CCACHE_DIR": "ccache",
+    "SCCACHE_DIR": "sccache",
+    "PRE_COMMIT_HOME": "pre-commit",
+}
+RUNNER_ENV = {
+    "NEXT_TELEMETRY_DISABLED": "1",
+    "DO_NOT_TRACK": "1",
 }
 # These tools keep credentials beside their downloads, so share only the downloads.
 # Real mounts, unlike symlinks, also work with workflows that use actions/cache.
@@ -129,13 +143,39 @@ RUNNER_UID = 1001
 RUNNER_PIDS = 4096
 # The configuration arrives on stdin and the runner reads it from the environment.
 # As an argument it would show in the host's process list to every local account.
+# When a per-job work name ($1) is passed and /cache is writable, place _work on the same
+# filesystem as /cache so pnpm and uv can hardlink packages instead of copying every file.
 RUNNER_START = (
-    "read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG"
-    ' && exec taskset --cpu-list "$0" /home/runner/run.sh'
+    "read -r ACTIONS_RUNNER_INPUT_JITCONFIG && export ACTIONS_RUNNER_INPUT_JITCONFIG && "
+    'if [ -n "${1:-}" ] && [ -w /cache ] && [ -w /home/runner ]; then '
+    'work="/cache/.work/$1"; '
+    'rm -rf /cache/.work && mkdir -p "$work" && ln -sfn "$work" /home/runner/_work || exit 1; '
+    'taskset --cpu-list "$0" /home/runner/run.sh & pid=$!; '
+    'trap \'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -rf "$work"; exit 143\' '
+    "TERM INT HUP; "
+    'wait "$pid"; code=$?; rm -rf "$work"; exit "$code"; '
+    'else exec taskset --cpu-list "$0" /home/runner/run.sh; fi'
 )
 
 
-def runner_flags(name: str, image: str, project: int, cpu: float, memory: int) -> list[str]:
+def cpu_list(cpu: float, host_cpus: int | None = None) -> str:
+    """Expose only the cores this job may use, avoiding CPU 0 when host headroom exists."""
+    count = max(1, math.ceil(cpu))
+    if host_cpus is not None and count < host_cpus:
+        return f"{host_cpus - count}-{host_cpus - 1}"
+    return f"0-{count - 1}"
+
+
+def runner_flags(
+    name: str,
+    image: str,
+    project: int,
+    cpu: float,
+    memory: int,
+    host_cpus: int | None = None,
+) -> list[str]:
+    shm_mb = min(1024, max(256, memory // 4))
+    tmp_mb = min(2048, max(256, memory // 2))
     return [
         "run",
         "--interactive",
@@ -154,10 +194,13 @@ def runner_flags(name: str, image: str, project: int, cpu: float, memory: int) -
         f"--cpus={cpu}",
         f"--memory={memory}m",
         f"--memory-swap={memory}m",
-        "--shm-size=256m",
+        f"--shm-size={shm_mb}m",
+        "--tmpfs",
+        f"/tmp:rw,nosuid,nodev,size={tmp_mb}m,mode=1777",
         "--ulimit=core=0",
         f"--volume=forge-cache-{project}:/cache",
         *(f"--env={key}=/cache/{folder}" for key, folder in CACHE_ENV.items()),
+        *(f"--env={key}={value}" for key, value in RUNNER_ENV.items()),
         *(
             f"--mount=type=volume,source=forge-cache-{project},"
             f"target=/home/runner/{path},volume-subpath={folder}"
@@ -171,7 +214,8 @@ def runner_flags(name: str, image: str, project: int, cpu: float, memory: int) -
         # Programs count the CPUs they see. With more than the limit allows, their threads
         # compete and numeric work takes several times longer. Rootless Docker ignores
         # --cpuset-cpus here, because it looks for support outside our slice.
-        f"0-{math.ceil(cpu) - 1}",
+        cpu_list(cpu, host_cpus),
+        name,
     ]
 
 
@@ -288,13 +332,24 @@ class Docker:
         check()
         return self.call("exec", self.container, "/usr/bin/python3", "-IS", "-c", READ_FILE, path)
 
+    def _cache_state(self) -> tuple[dict[str, float], dict[str, int]]:
+        """Read cache timestamps and initialized schema versions (tolerates legacy dict format)."""
+        try:
+            raw = json.loads((limits.STORE / "caches.json").read_text())
+        except (OSError, ValueError):
+            return {}, {}
+        if isinstance(raw, dict) and "used" in raw and isinstance(raw["used"], dict):
+            used = {str(k): float(v) for k, v in raw["used"].items()}
+            ready = {str(k): int(v) for k, v in raw.get("ready", {}).items()}
+            return used, ready
+        if isinstance(raw, dict):
+            return {str(k): float(v) for k, v in raw.items()}, {}
+        return {}, {}
+
     def caches(self) -> dict[str, float]:
         """Last use per volume. An unreadable record only affects eviction order."""
         names = self.call("volume", "ls", "-q", "--filter", "label=" + CACHE_LABEL)
-        try:
-            used = json.loads((limits.STORE / "caches.json").read_text())
-        except (OSError, ValueError):
-            used = {}
+        used, _ = self._cache_state()
         return {name: float(used.get(name, 0)) for name in names.decode().split()}
 
     def drop_cache(self) -> bool:
@@ -307,6 +362,7 @@ class Docker:
     def prepare_cache(self, project: int, image: str) -> None:
         name = f"forge-cache-{project}"
         used = self.caches()
+        _, ready = self._cache_state()
         # Recorded only once it is ready, so an interrupted preparation runs again.
         if not used.get(name):
             self.call("volume", "create", "--label", CACHE_LABEL, name)
@@ -323,23 +379,28 @@ class Docker:
                 f"{RUNNER_UID}:{RUNNER_UID}",
                 "/cache",
             )
+            ready.pop(name, None)
         # Docker mounts only folders that exist. Create them as the runner, never as root,
-        # because an earlier job controls what is in the volume.
-        self.call(
-            "run",
-            "--rm",
-            "--label=" + LABEL,
-            "--pull=never",
-            "--network=none",
-            f"--user={RUNNER_UID}",
-            f"--volume={name}:/cache",
-            "--entrypoint=/bin/mkdir",
-            image,
-            "-p",
-            *("/cache/" + folder for folder in CACHE_HOME.values()),
-        )
+        # because an earlier job controls what is in the volume. Skip once initialized for
+        # this schema so warm jobs do not pay for an extra container startup.
+        if ready.get(name) != CACHE_SCHEMA:
+            self.call(
+                "run",
+                "--rm",
+                "--label=" + LABEL,
+                "--pull=never",
+                "--network=none",
+                f"--user={RUNNER_UID}",
+                f"--volume={name}:/cache",
+                "--entrypoint=/bin/mkdir",
+                image,
+                "-p",
+                *("/cache/" + folder for folder in CACHE_HOME.values()),
+            )
+            ready[name] = CACHE_SCHEMA
         used[name] = time.time()
-        (limits.STORE / "caches.json").write_text(json.dumps(used))
+        ready = {k: v for k, v in ready.items() if k in used}
+        (limits.STORE / "caches.json").write_text(json.dumps({"used": used, "ready": ready}))
 
     def github(self, name: str, project: int, config: str, write: Write, check: Check) -> int:
         """Run GitHub's own runner for exactly one job."""
@@ -363,10 +424,14 @@ class Docker:
             require(not host["Privileged"] and not host["Devices"])
             volume = f"forge-cache-{project}"
             mounts = found["Mounts"]
-            require(all(m["Type"] == "volume" and m["Name"] == volume for m in mounts))
-            require(sorted(m["Destination"] for m in mounts) == sorted(CACHE_TARGETS))
+            volumes = [m for m in mounts if m["Type"] == "volume"]
+            tmpfs = [m for m in mounts if m["Type"] == "tmpfs"]
+            require(len(volumes) + len(tmpfs) == len(mounts))
+            require(all(m["Name"] == volume for m in volumes))
+            require(sorted(m["Destination"] for m in volumes) == sorted(CACHE_TARGETS))
+            require(len(tmpfs) <= 1 and all(m["Destination"] == "/tmp" for m in tmpfs))
             limits.verify_runner(found["State"]["Pid"], found["Id"], cpu, memory, RUNNER_PIDS)
             return config.encode() + b"\n"
 
-        command = self.cli(*runner_flags(name, image, project, cpu, memory))
+        command = self.cli(*runner_flags(name, image, project, cpu, memory, os.cpu_count()))
         return stream(command, write, check, verified)

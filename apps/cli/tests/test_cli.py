@@ -369,3 +369,16 @@ def test_the_runner_disk_really_holds_its_space(tmp_path):
     assert old.stat().st_blocks * 512 >= size
     assert old.stat().st_size == size
     assert old.read_bytes()[:4] == b"kept"
+
+
+def test_installer_tuning_and_prebaked_runner_dockerfile():
+    script = (cli.REMOTE / "install.sh").read_text()
+    assert "CPUWeight=10" in script and "IOWeight=10" in script
+    assert "Options=loop,nodev,nosuid,noatime,commit=60" in script
+    assert "local max_cpu=$((CPUS > 1 ? CPUS - 1 : 1))" in script
+    assert "local max_memory=$((RAM * 70 / 100))" in script
+    dockerfile = (cli.REMOTE / "Dockerfile").read_text()
+    assert "ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache" in dockerfile
+    assert "for major in 22 24;" in dockerfile
+    assert "SHASUMS256.txt" in dockerfile and "sha256sum -c --quiet" in dockerfile
+    assert "x64.complete" in dockerfile and "UV_SHA256=" in dockerfile
