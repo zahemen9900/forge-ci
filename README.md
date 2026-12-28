@@ -29,6 +29,8 @@ Then change one line in a workflow:
 runs-on: [self-hosted, forge]
 ```
 
+Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm`. Forge already keeps those downloads on the VPS, and fetching a large cache from GitHub can take longer than the job.
+
 | Command | What it does |
 |---|---|
 | `forge repos` | Refresh the list after you change the app's repositories on GitHub |
