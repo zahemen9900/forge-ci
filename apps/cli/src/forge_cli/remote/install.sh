@@ -158,15 +158,35 @@ accounts() {
   install -d -m 700 -o "$API_USER" -g "$API_USER" "$DATA"
 }
 
+create_image() {
+  # Reserve the space now so jobs can never surprise the host later.
+  (umask 077 && fallocate -l "$2" "$1")
+  # Without nodiscard, formatting gives the reserved space back to the host.
+  mkfs.ext4 -q -F -m 0 -E nodiscard -L forge-ci "$1"
+}
+
+hold_space() {
+  # Earlier versions lost the reservation. Filling the gaps keeps the contents.
+  local size held free
+  size=$(stat -c %s "$1")
+  held=$(($(stat -c '%b * %B' "$1")))
+  ((held < size)) || return 0
+  free=$(df -PB1 "$1" | awk 'NR==2{print $4}')
+  if ((free - (size - held) >= RESERVE * 1048576)); then
+    fallocate -l "$size" "$1"
+  else
+    say "Not enough free disk to reserve all of the runner disk"
+  fi
+}
+
 storage() {
   say "Preparing the runner disk"
   install -d -m 755 "$STORE"
   if [ ! -e "$IMAGE" ]; then
-    # Reserve the space now so jobs can never surprise the host later.
-    (umask 077 && fallocate -l "${STORE_GB}G" "$IMAGE.new")
-    mkfs.ext4 -q -m 0 -L forge-ci "$IMAGE.new"
+    create_image "$IMAGE.new" "${STORE_GB}G"
     mv "$IMAGE.new" "$IMAGE"
   fi
+  hold_space "$IMAGE"
   cat >"$UNITS/$MOUNT" <<UNIT
 [Unit]
 Description=Forge CI runner disk
