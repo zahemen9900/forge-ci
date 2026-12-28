@@ -257,6 +257,11 @@ def test_evidence_is_private_and_bounded(forge, monkeypatch):
     assert [r["seq"] for r in forge.get(route, params=params).json()] == [1]
     assert forge.get("/api/v1/storage?project_id=11").json()["logs"] == 6
     assert forge.get(route, params=dict(attempt_id="0" * 32)).status_code == 404
+    forge.cookies.clear()
+    for suffix in ("/logs", "/logs/stream"):
+        assert forge.get(route.removesuffix("/logs") + suffix, params=params).status_code == 401
+    for suffix in ("", "/artifacts"):
+        assert forge.get(f"/api/v1/runs/{job['run_id']}" + suffix).status_code == 401
     login(forge, 45)
     for suffix in ("", "/stream"):
         assert forge.get(route + suffix, params=params).status_code == 404
