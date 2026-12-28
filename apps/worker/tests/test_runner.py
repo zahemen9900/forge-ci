@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -125,12 +126,7 @@ def test_secret_is_sent_only_after_verification() -> None:
     assert b"".join(seen) == b"value\n"
 
 
-@pytest.mark.parametrize("late", [3, None])
-def test_job_waits_for_limits_and_never_starts_without_them(
-    monkeypatch: pytest.MonkeyPatch, late: int | None
-) -> None:
-    """Docker reports a container as running shortly before its limits apply."""
-    checks = 0
+def test_job_never_starts_without_its_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     found = dict(
         Id="c" * 64,
         State=dict(Running=True, Pid=1),
@@ -139,27 +135,29 @@ def test_job_waits_for_limits_and_never_starts_without_them(
     )
 
     def verify(*_: object) -> None:
-        nonlocal checks
-        checks += 1
-        if late is None or checks < late:
-            raise ValueError("no limit")
+        raise ValueError("no limit")
 
     def run(command: object, write: object, check: object, secret: Callable[[], bytes]) -> int:
-        assert secret() == b"config\n"
-        return 0
+        pytest.fail(f"started with {secret()!r}")
 
     monkeypatch.setattr(Docker, "call", lambda *_, **__: json.dumps([found]).encode())
     monkeypatch.setattr(Docker, "prepare_cache", lambda *_: None)
     monkeypatch.setattr(limits, "budget", lambda: (1.0, 1000))
     monkeypatch.setattr(limits, "verify_runner", verify)
     monkeypatch.setattr("forge_worker.docker.stream", run)
-    monkeypatch.setattr("forge_worker.docker.time.sleep", lambda _: None)
-    job = (Docker(), "forge-x", 11, "config", lambda _: None, lambda: None)
-    if late:
-        assert Docker.github(*job) == 0 and checks == late
-    else:
-        with pytest.raises(ValueError, match="no limit"):
-            Docker.github(*job)
+    with pytest.raises(ValueError, match="no limit"):
+        Docker().github("forge-x", 11, "config", lambda _: None, lambda: None)
+
+
+def test_worker_waits_when_docker_would_drop_a_limit(tmp_path: Path) -> None:
+    """Seen on a server with nobody logged in: Docker ignored --cpus without an error."""
+    folder = tmp_path / f"user-{os.getuid()}.slice"
+    folder.mkdir()
+    (folder / "cgroup.controllers").write_text("cpuset cpu io memory pids\n")
+    limits.controllers(tmp_path)
+    (folder / "cgroup.controllers").write_text("memory pids\n")
+    with pytest.raises(ValueError):
+        limits.controllers(tmp_path)
 
 
 def test_start_script_reads_long_configuration(tmp_path: Path) -> None:

@@ -209,6 +209,16 @@ RequiresMountsFor=$STORE
 Slice=forgeci.slice
 Delegate=cpu cpuset io memory pids
 UNIT
+  # Rootless Docker drops every limit whose controller is missing from this slice, even
+  # though its containers run elsewhere. systemd gives it the CPU controller only while
+  # somebody is logged in, unless the slice asks for it. 100 is the normal weight.
+  install -d "$UNITS/user-$RUN_UID.slice.d"
+  cat >"$UNITS/user-$RUN_UID.slice.d/forge-ci.conf" <<UNIT
+[Slice]
+CPUWeight=100
+MemoryAccounting=yes
+TasksAccounting=yes
+UNIT
 }
 
 firewall() {
@@ -283,19 +293,9 @@ rootless() {
   as_runner tee "$STORE/home/.config/docker/daemon.json" >/dev/null <<JSON
 {"data-root": "$STORE/docker", "exec-opts": ["native.cgroupdriver=systemd"], "log-driver": "none"}
 JSON
-  # systemd turns the CPU controller off when no container needs it, and on again for the
-  # next one. That can clear a limit it has just set. This empty slice keeps it on.
-  as_runner tee "$units/user-forge.slice" >/dev/null <<UNIT
-[Unit]
-Description=Keeps CPU limits available to Forge CI containers
-[Slice]
-CPUWeight=100
-UNIT
   as_runner tee "$units/docker.service" >/dev/null <<UNIT
 [Unit]
 Description=Rootless Docker for Forge CI
-Requires=user-forge.slice
-After=user-forge.slice
 [Service]
 Environment=PATH=$OPT/shim:/usr/bin:/sbin:/usr/sbin:/bin
 ExecStart=/usr/bin/dockerd-rootless.sh
@@ -558,7 +558,9 @@ uninstall() {
     loginctl disable-linger forge-runner 2>/dev/null || true
     systemctl stop "user@$uid.service" 2>/dev/null || true
     rm -f -- "/etc/systemd/system/user@${uid:?}.service.d/forge-ci.conf"
-    rmdir -- "/etc/systemd/system/user@${uid:?}.service.d" 2>/dev/null || true
+    rm -f -- "/etc/systemd/system/user-${uid:?}.slice.d/forge-ci.conf"
+    rmdir -- "/etc/systemd/system/user@${uid:?}.service.d" \
+      "/etc/systemd/system/user-${uid:?}.slice.d" 2>/dev/null || true
   fi
   systemctl disable -q --now forge-ci-firewall.service "$MOUNT" 2>/dev/null || true
   ! mountpoint -q /var/lib/forge-ci-worker || die "The runner disk is still in use. Nothing was deleted from it."

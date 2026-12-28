@@ -82,6 +82,13 @@ def verify_daemon(endpoint: Path) -> None:
         cgroup(pid)
     cgroup(os.getpid())
     aggregate(SLICE)
+    controllers()
+
+
+def controllers(root: Path = Path("/sys/fs/cgroup/user.slice")) -> None:
+    """Rootless Docker silently drops a limit whose controller is missing here."""
+    found = read(root / f"user-{os.getuid()}.slice" / "cgroup.controllers").split()
+    require({"cpu", "memory", "pids"} <= set(found))
 
 
 def verify_firewall() -> None:
