@@ -51,11 +51,17 @@ class FakeGitHub:
         self.items = {1: self.item(SAM), 2: self.item(ACME), 9: self.item(STRANGER)}
         self.visible = [1, 2]
         self.private_owner = ACME
+        self.extra = {}
         self.calls = []
         self.verifiers = {}
 
     def item(self, account, app=SHARED):
         return dict(account=account, app_id=app, suspended_at=None)
+
+    def rename_acme(self):
+        """The number stays the same. Only the name changes."""
+        self.private_owner = ACME | {"login": "acme-new"}
+        self.items[2] = self.item(self.private_owner)
 
     def __call__(self, req):
         path, auth = req.url.path, req.headers.get("authorization", "").removeprefix("Bearer ")
@@ -84,17 +90,23 @@ class FakeGitHub:
             owner = SAM if auth == "jwt-50" else self.private_owner
             return reply({"id": int(auth[4:]), "owner": owner})
         if path == "/app/installations":
-            assert auth == f"jwt-{PRIVATE}", "never list who installed the shared app"
-            return reply([{"id": 100, **self.item(self.private_owner, PRIVATE)}])
+            assert auth != "jwt-50", "never list who installed the shared app"
+            app = int(auth[4:])
+            return reply([{"id": 95 + app, **self.item(self.private_owner, app)}])
         if path.endswith("/access_tokens"):
             return reply({"token": path.split("/")[3]}, 201)
         if path == "/installation/repositories":
             number = int(auth)
-            owner = self.private_owner if number == 100 else self.items[number]["account"]
+            owner = self.private_owner if number >= 100 else self.items[number]["account"]
             data = [
                 dict(id=owner["id"] * 10, full_name=owner["login"] + "/app", private=True),
                 dict(id=owner["id"] * 10 + 1, full_name=owner["login"] + "/open", private=False),
             ]
+            if number in self.extra:
+                name = self.extra[number]
+                data.append(
+                    dict(id=number * 1000, full_name=f"{owner['login']}/{name}", private=True)
+                )
             return reply({"repositories": [d | {"owner": owner} for d in data]})
         number = int(path.removeprefix("/app/installations/"))
         assert auth == "jwt-50"
@@ -263,6 +275,153 @@ def test_duplicate_connections_are_refused(github, http, etc):
     with pytest.raises(admin.Refused, match="sam manages"):
         admin.configure(raw(PRIVATE, "lab", admin={"id": 67, "login": "mallory"}), etc)
     assert admin.load(etc) == before
+
+
+def test_a_renamed_account_is_still_recognised(github, http, etc):
+    admin.configure(raw(shared=True), etc)
+    admin.approve(http, [2], etc)
+    github.rename_acme()
+    before = admin.load(etc)
+    with pytest.raises(admin.Refused, match="already connected.*delete the app"):
+        admin.configure(raw(PRIVATE, "acme-new", account_id=20), etc)
+    assert admin.load(etc) == before and not (etc / "github-app-5.pem").exists()
+    # The old name is free on GitHub, so another account may have taken it.
+    admin.configure(raw(PRIVATE, "acme", account_id=21), etc)
+
+
+def test_a_renamed_private_app_owner_is_still_recognised(github, http, etc):
+    admin.configure(raw(PRIVATE, "acme", account_id=20), etc)
+    with pytest.raises(admin.Refused, match="already connected"):
+        admin.configure(raw(6, "acme-new", account_id=20), etc)
+
+
+def test_an_app_saved_without_a_number_is_recognised(github, http, etc):
+    """Older versions kept only the name. The number is known from its repositories."""
+    admin.configure(raw(PRIVATE, "acme"), etc)
+    # Nothing is known yet except the name.
+    with pytest.raises(admin.Refused, match="already connected"):
+        admin.configure(raw(6, "ACME", account_id=20), etc)
+    admin.repositories(http, etc)
+    old = admin.load(etc)
+    assert old.pop("account_id") == 20
+    admin.save(old, etc)
+    with pytest.raises(admin.Refused, match="already connected"):
+        admin.configure(raw(6, "acme-new", account_id=20), etc)
+
+
+def test_a_refresh_updates_the_stored_names(github, http, etc):
+    admin.configure(raw(shared=True), etc)
+    admin.approve(http, [2], etc)
+    github.rename_acme()
+    admin.repositories(http, etc)
+    assert admin.load(etc)["approved"] == [dict(account=20, login="acme-new", installation=2)]
+    assert names(etc) == ["acme-new/app"]
+    # So an older command, which sends no number, is refused too.
+    with pytest.raises(admin.Refused, match="already connected"):
+        admin.configure(raw(PRIVATE, "acme-new"), etc)
+
+
+def test_a_refresh_updates_the_name_of_a_private_app(github, http, etc):
+    admin.configure(raw(PRIVATE, "acme"), etc)
+    github.rename_acme()
+    admin.repositories(http, etc)
+    saved = admin.load(etc)
+    assert (saved["account"], saved["account_id"]) == ("acme-new", 20)
+    assert "approved" not in saved
+
+
+def connect_twice(github, http, etc, first, second):
+    """An older command sends no number, so a rename still hides the first connection."""
+    admin.configure(first, etc)
+    if first.get("shared"):
+        admin.approve(http, [2], etc)
+    else:
+        admin.repositories(http, etc)
+        old = admin.load(etc)
+        # As saved by an older version.
+        for value in (old, *old["projects"]):
+            value.pop("account_id", None)
+            value.pop("account", None)
+        admin.save(old | {"account": "acme"}, etc)
+    github.rename_acme()
+    admin.configure(second, etc)
+
+
+def test_an_account_connected_twice_can_refresh(github, http, etc):
+    connect_twice(github, http, etc, raw(shared=True), raw(PRIVATE, "acme-new"))
+    saved = admin.load(etc)
+    saved["projects"][0]["members"]["8"] = "viewer"
+    admin.save(saved, etc)
+    github.extra = {2: "one", 100: "two"}
+    # The connection added first keeps the repository and its settings.
+    found = admin.repositories(http, etc)
+    assert [r["name"] for r in found] == [
+        "acme-new/app",
+        "acme-new/open",
+        "acme-new/one",
+        "acme-new/two",
+    ]
+    projects = admin.load(etc)["projects"]
+    assert [(p["name"], p["app_id"], p["installation"]) for p in projects] == [
+        ("acme-new/app", SHARED, 2),
+        ("acme-new/one", SHARED, 2),
+        ("acme-new/two", PRIVATE, 100),
+    ]
+    assert projects[0]["members"] == {"7": "administrator", "8": "viewer"}
+    # The same answer every time.
+    admin.repositories(http, etc)
+    assert admin.load(etc)["projects"] == projects
+    # The approval is in use, so the terminal must not say that it is ignored.
+    states = {i["login"]: i["state"] for i in admin.installations(http, github.proof(), etc)}
+    assert states == {"sam": "new", "acme-new": "approved"}
+    # The other connection takes over once the first one is removed on GitHub.
+    del github.items[2]
+    admin.repositories(http, etc)
+    assert [(p["name"], p["app_id"]) for p in admin.load(etc)["projects"]] == [
+        ("acme-new/app", PRIVATE),
+        ("acme-new/two", PRIVATE),
+    ]
+
+
+def test_two_private_apps_for_one_account_can_refresh(github, http, etc):
+    connect_twice(github, http, etc, raw(PRIVATE, "acme"), raw(6, "acme-new"))
+    admin.repositories(http, etc)
+    assert [(p["name"], p["app_id"]) for p in admin.load(etc)["projects"]] == [
+        ("acme-new/app", PRIVATE)
+    ]
+
+
+@pytest.mark.parametrize("reinstalled", [False, True])
+def test_a_refresh_repairs_an_interrupted_approval(github, http, etc, tmp_path, reinstalled):
+    """Wherever the first refresh stops, a later one ends in the same place."""
+    admin.configure(raw(PRIVATE, "lab"), etc)
+    github.private_owner = LAB
+    admin.configure(raw(shared=True), etc)
+    admin.approve(http, [2], etc)
+    if reinstalled:
+        github.items[12] = github.items.pop(2)
+    chosen = [1, 12] if reinstalled else [1]
+    start = admin.load(etc)
+    github.calls.clear()
+    admin.approve(http, chosen, etc)
+    total, wanted = len(github.calls), admin.load(etc)
+    assert names(etc) == ["lab/app", "acme/app", "sam/app"]
+    approvals = 1 + len(chosen)
+    for stop in range(approvals, total):
+        admin.save(start, etc)
+        left = iter([True] * stop)
+
+        def answer(req, left=left):
+            return github(req) if next(left, False) else httpx.Response(500)
+
+        with (
+            httpx.Client(transport=httpx.MockTransport(answer)) as broken,
+            pytest.raises(httpx.HTTPStatusError),
+        ):
+            admin.approve(broken, chosen, etc)
+        GitHub.model_validate(admin.load(etc))
+        admin.repositories(http, etc)
+        assert admin.load(etc) == wanted
 
 
 def test_the_api_refuses_a_repository_without_an_approval(github, http, etc):

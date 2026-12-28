@@ -28,6 +28,8 @@ The sign-in returns to `127.0.0.1` on one of the ports 8431 to 8435. Forge regis
 
 Older versions created one private app for each account. Those apps keep working and need no change. `forge github` then first asks whether to pick an account on GitHub or change the repositories of an account you already connected. If you also install the shared app on an account that has its own app, Forge ignores the second installation.
 
+Forge recognises a connected account by its number, so renaming it on GitHub is fine. `forge repos` picks up the new name. Older versions could connect a renamed account twice. In that case the connection you added first keeps each repository that both can reach, and the other adds the rest. To tidy up, uninstall the extra app from the account on GitHub. Do not delete the app itself, because Forge still checks it at each refresh.
+
 For scripts, or if you want GitHub itself to refuse every other account, use `forge github --organization NAME --admin YOUR-LOGIN`. It creates a private app for that organization. You still approve it in the browser, and then run `forge repos`.
 
 The first app remains responsible for hosted sign-in and optional webhooks. Additional apps use polling. All repositories share the VPS and runner slot. One administrator manages all accounts. Organization membership by itself grants no dashboard access. Refresh replaces the repository list only after reading every approved account successfully. Public, suspended and deselected repositories are excluded.
