@@ -1,4 +1,6 @@
+import argparse
 import re
+import socket
 import sys
 import time
 
@@ -212,3 +214,23 @@ def test_banner_works_everywhere(monkeypatch, capsys):
     monkeypatch.setattr(ui, "fits", lambda _: False)
     ui.banner()
     assert "FORGE CI" in capsys.readouterr().out
+
+
+@pytest.fixture
+def busy():
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        yield other.getsockname()[1]
+
+
+def test_the_dashboard_uses_another_port_when_its_own_is_taken(monkeypatch, busy):
+    monkeypatch.setattr(cli, "DASHBOARD_PORT", busy)
+    assert cli.free_port(None) not in (0, busy)
+
+
+def test_a_taken_port_is_refused_before_a_sign_in_link_exists(monkeypatch, busy):
+    Server("me@vps").save()
+    monkeypatch.setattr(Server, "sudo", lambda *_, **__: pytest.fail("asked for a link"))
+    with pytest.raises(Failure, match=f"Port {busy} is already in use"):
+        cli.tunnel(argparse.Namespace(local_port=busy, no_browser=False))

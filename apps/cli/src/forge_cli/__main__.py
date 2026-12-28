@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -26,6 +27,7 @@ from .ssh import INSTALLED, Disconnected, Failure, Server
 
 REMOTE = files("forge_cli") / "remote"
 STAGE = ".cache/forge-ci-install"
+DASHBOARD_PORT = 8421
 PLAN = """This will
   - install rootless Docker, updating an existing package only if Docker requires it
   - create two system accounts, one disk file and four services
@@ -218,7 +220,7 @@ def setup(args: argparse.Namespace) -> None:
         github(wizard.owner("Forge CI " + host.suffix()))
     ui.title("Dashboard")
     if ui.yes("Open it now?"):
-        tunnel(argparse.Namespace(local_port=8421, no_browser=False))
+        tunnel(argparse.Namespace(local_port=None, no_browser=False))
     else:
         ui.note("Open it any time: forge open")
 
@@ -294,20 +296,31 @@ def repos(args: argparse.Namespace) -> None:
         print("No private repositories are enabled for this app on GitHub.")
 
 
+def free_port(wanted: int | None) -> int:
+    """Return a free local port, so a sign-in link never reaches another program."""
+    for port in (DASHBOARD_PORT, 0) if wanted is None else (wanted,):
+        with socket.socket() as probe:
+            # As ssh does. A port that was just closed can be used again.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            with contextlib.suppress(OSError):
+                probe.bind(("127.0.0.1", port))
+                return int(probe.getsockname()[1])
+    raise Failure(f"Port {wanted} is already in use on this computer. Try: forge open")
+
+
 def tunnel(args: argparse.Namespace) -> None:
     server = Server.load()
+    port = free_port(args.local_port)
     link = server.sudo("bash", INSTALLED, "admin", "login-link").strip()
     if not re.fullmatch(r"/api/v1/auth/local\?token=[A-Za-z0-9_-]+", link):
         raise Failure("The VPS returned an unexpected sign-in link.")
-    base = f"http://127.0.0.1:{args.local_port}"
-    forward = f"127.0.0.1:{args.local_port}:127.0.0.1:8420"
+    base = f"http://127.0.0.1:{port}"
+    forward = f"127.0.0.1:{port}:127.0.0.1:8420"
     process = subprocess.Popen(server.ssh("-N", "-o", "ExitOnForwardFailure=yes", "-L", forward))
     try:
         for _ in range(60):
             if process.poll() is not None:
-                raise Failure(
-                    f"Could not open port {args.local_port}. Try: forge open --local-port 8500"
-                )
+                raise Failure("Could not connect to the dashboard. Try again: forge open")
             try:
                 if httpx.get(base + "/health/live", timeout=2).status_code == 200:
                     break
@@ -385,7 +398,7 @@ def main() -> None:
     p = commands.add_parser("repos", help="Refresh the enabled repositories")
     p.set_defaults(run=repos)
     p = commands.add_parser("open", help="Open the dashboard on this computer")
-    p.add_argument("--local-port", type=int, default=8421)
+    p.add_argument("--local-port", type=int, help=f"default {DASHBOARD_PORT}, or any free port")
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(run=tunnel)
     p = commands.add_parser("status", help="Show services and recent messages")
