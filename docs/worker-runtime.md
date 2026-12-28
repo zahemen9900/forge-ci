@@ -21,7 +21,7 @@ The worker runs as `forge-runner` with its own rootless Docker daemon and takes 
 
 ## What the worker checks
 
-- The worker, its Docker daemon and each job container sit under `forge-ci.slice`. It has a CPU quota and memory limit of at most half the host, no swap and low priority.
+- The worker, its Docker daemon and each job container sit under `forgeci.slice`. It has a CPU quota and memory limit of at most half the host, no swap and low priority.
 - `/var/lib/forge-ci-worker` is its own mounted filesystem and holds all Docker data.
 - The worker's account cannot open a loopback connection, which proves the firewall rules are loaded.
 - The job container's own process, CPU, memory and swap limits match what was asked for.

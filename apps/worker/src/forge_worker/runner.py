@@ -85,7 +85,10 @@ class Runner:
         except Canceled:
             status = "canceled"
         except Exception as exc:
-            print(f"Runner failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+            # Docker's own message. The job's configuration is never an argument.
+            detail = (getattr(exc, "stderr", None) or b"").decode(errors="replace").strip()
+            print(f"Runner failed: {type(exc).__name__} {detail[-600:]}", file=sys.stderr)
+            sys.stderr.flush()
         finally:
             try:
                 self.host.cleanup()

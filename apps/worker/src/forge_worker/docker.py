@@ -298,7 +298,8 @@ class Docker:
     def prepare_cache(self, project: int, image: str) -> None:
         name = f"forge-cache-{project}"
         used = self.caches()
-        if name not in used:
+        # Recorded only once it is ready, so an interrupted preparation runs again.
+        if not used.get(name):
             self.call("volume", "create", "--label", CACHE_LABEL, name)
             self.call(
                 "run",

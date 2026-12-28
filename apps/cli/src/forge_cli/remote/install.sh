@@ -187,8 +187,9 @@ UNIT
 }
 
 limits() {
+  # No dash in the name: systemd would nest it in a parent slice with normal priority.
   say "Limiting CI to $CPU CPU, $MEMORY MiB RAM and no swap"
-  cat >"$UNITS/forge-ci.slice" <<UNIT
+  cat >"$UNITS/forgeci.slice" <<UNIT
 [Unit]
 Description=Forge CI resource budget
 [Slice]
@@ -205,7 +206,7 @@ UNIT
 [Unit]
 RequiresMountsFor=$STORE
 [Service]
-Slice=forge-ci.slice
+Slice=forgeci.slice
 Delegate=cpu cpuset io memory pids
 UNIT
 }
@@ -272,6 +273,11 @@ as_runner() {
 rootless() {
   say "Starting rootless Docker"
   local units=$STORE/home/.config/systemd/user
+  # runc asks busctl who owns the session. systemd answers from the slice name, which
+  # is ours instead of user-$RUN_UID.slice, so runc would turn to the host's systemd.
+  install -d -m 755 "$OPT/shim"
+  printf '#!/bin/sh\necho OwnerUID=%s\n' "$RUN_UID" >"$OPT/shim/busctl"
+  chmod 755 "$OPT/shim/busctl"
   # Written by the runner account itself, so a link planted there gains nothing.
   as_runner mkdir -p "$STORE/docker" "$STORE/home/.config/docker" "$units/default.target.wants"
   as_runner tee "$STORE/home/.config/docker/daemon.json" >/dev/null <<JSON
@@ -281,7 +287,7 @@ JSON
 [Unit]
 Description=Rootless Docker for Forge CI
 [Service]
-Environment=PATH=/usr/bin:/sbin:/usr/sbin:/bin
+Environment=PATH=$OPT/shim:/usr/bin:/sbin:/usr/sbin:/bin
 ExecStart=/usr/bin/dockerd-rootless.sh
 ExecReload=/bin/kill -s HUP \$MAINPID
 Type=notify
@@ -301,7 +307,9 @@ UNIT
   loginctl enable-linger "$RUN_USER"
   systemctl start "user@$RUN_UID.service"
   as_runner systemctl --user daemon-reload
-  as_runner systemctl --user start docker.service
+  # Restart to apply changes from a newer version.
+  systemctl stop forge-ci-worker.service 2>/dev/null || true
+  as_runner systemctl --user restart docker.service
   as_runner docker info --format 'Docker {{.ServerVersion}}, cgroups by {{.CgroupDriver}}, data in {{.DockerRootDir}}'
 }
 
@@ -354,7 +362,7 @@ Wants=network-online.target
 [Service]
 User=$API_USER
 Group=$API_USER
-Slice=forge-ci.slice
+Slice=forgeci.slice
 # Stay responsive while a job uses the rest of the CI budget.
 CPUWeight=1000
 WorkingDirectory=$DATA
@@ -397,7 +405,7 @@ Type=notify
 TimeoutStartSec=180
 User=$RUN_USER
 Group=$RUN_USER
-Slice=forge-ci.slice
+Slice=forgeci.slice
 # Stay responsive while a job uses the rest of the CI budget.
 CPUWeight=1000
 WorkingDirectory=$STORE
@@ -445,6 +453,9 @@ image() {
   as_runner timeout --kill-after=30 3600 docker build -q --pull -t forge-runner:local - \
     <"$OPT/image/Dockerfile" || die "The runner image could not be built. Run forge connect again."
   as_runner docker image prune -f >/dev/null
+  # Building does not prove that a limited container can start.
+  as_runner docker run --rm --network=none --memory=64m --cpus=0.5 --entrypoint=/bin/true \
+    forge-runner:local || die "Rootless Docker cannot start a container with limits."
 }
 
 start() {
@@ -547,14 +558,16 @@ uninstall() {
     /etc/systemd/system/forge-ci-firewall.service \
     /etc/systemd/system/forge-ci-image.service \
     /etc/systemd/system/forge-ci-image.timer \
-    /etc/systemd/system/forge-ci.slice \
+    /etc/systemd/system/forgeci.slice \
+    /var/lib/systemd/timers/stamp-forge-ci-image.timer \
     /var/lib/forge-ci-worker.img
   rmdir /var/lib/forge-ci-worker 2>/dev/null || true
   rm -rf -- /opt/forge-ci
   userdel forge-runner 2>/dev/null || true
   systemctl daemon-reload
   [ ! -e /etc/forge-ci/masked-docker ] ||
-    echo "Docker packages stay installed, and their root service stays off."
+    printf '%s\n' "Docker packages stay installed, and their root service stays off. To use it:" \
+      "  systemctl unmask docker.service docker.socket containerd.service"
   if [ "${PURGE:-no}" = yes ]; then
     rm -rf -- /var/lib/forge-ci /etc/forge-ci
     userdel forge-ci 2>/dev/null || true

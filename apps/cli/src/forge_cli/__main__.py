@@ -253,6 +253,7 @@ def uninstall(args: argparse.Namespace) -> None:
     script = (REMOTE / "install.sh").read_bytes()
     extra = ["--purge"] if args.purge else []
     server.sudo("bash", "-s", "--", "uninstall", *extra, data=script, show=True)
+    server.run("rm", "-rf", "--", STAGE)
 
 
 def main() -> None:

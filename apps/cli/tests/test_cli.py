@@ -3,6 +3,7 @@ import json
 import re
 import subprocess
 import threading
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -231,6 +232,15 @@ def test_worker_service_can_reach_docker_and_reports_its_state():
     assert "\nProtectHome=" not in unit
     assert "\nInaccessiblePaths=-/home -/root $DATA\n" in unit
     assert "\nType=notify\n" in unit
+
+
+def test_budget_is_a_top_level_slice_that_the_worker_checks():
+    """`a-b.slice` nests in `a.slice`, whose normal priority would hide our low one."""
+    script = (cli.REMOTE / "install.sh").read_text()
+    slices = set(re.findall(r'[\w-]+\.slice(?="? <<|$)', script, re.M))
+    assert slices == {"forgeci.slice"}
+    limits = Path(__file__).parents[2] / "worker/src/forge_worker/limits.py"
+    assert '"/sys/fs/cgroup/forgeci.slice"' in limits.read_text()
 
 
 def test_install_reattaches_after_a_lost_connection(monkeypatch, capsys):

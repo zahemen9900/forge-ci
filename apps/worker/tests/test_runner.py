@@ -232,6 +232,10 @@ def test_cache_folders_are_never_created_as_root(
 
     monkeypatch.setattr(Docker, "call", call)
     monkeypatch.setattr(limits, "STORE", tmp_path)
+    # The volume exists but was never recorded: an earlier preparation was interrupted.
+    Docker().prepare_cache(11, "image")
+    assert any("--entrypoint=/bin/chown" in args for args in calls)
+    calls.clear()
     Docker().prepare_cache(11, "image")
     [create] = [args for args in calls if args[0] == "run"]
     assert "--user=1001" in create and "--network=none" in create

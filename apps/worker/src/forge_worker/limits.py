@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .worker import MB, Job, require
 
-SLICE = Path("/sys/fs/cgroup/forge.slice/forge-ci.slice")
+SLICE = Path("/sys/fs/cgroup/forgeci.slice")
 STORE = Path("/var/lib/forge-ci-worker")
 # CHOWN DAC_OVERRIDE FOWNER FSETID KILL SETGID SETUID SETPCAP NET_BIND_SERVICE
 # SYS_CHROOT AUDIT_WRITE. Enough for sudo and apt, nothing that reaches the host.
@@ -31,7 +31,7 @@ def read(path: Path) -> str:
 
 
 def cgroup(pid: int) -> Path:
-    prefix = "0::/forge.slice/forge-ci.slice/"
+    prefix = "0::/forgeci.slice/"
     line = read(Path(f"/proc/{pid}/cgroup"))
     require(line.startswith(prefix) and ".." not in line.split("/"))
     return SLICE / line.removeprefix(prefix)
