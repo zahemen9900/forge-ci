@@ -431,6 +431,7 @@ def test_installer_tuning_and_prebaked_runner_dockerfile():
     assert "for major in 22 24;" in dockerfile
     assert "SHASUMS256.txt" in dockerfile and "sha256sum -c --quiet" in dockerfile
     assert "x64.complete" in dockerfile and "UV_SHA256=" in dockerfile
+    assert "ffmpeg" in dockerfile and "install -y --no-install-recommends gh" in dockerfile
 
 
 def test_upgrading_starts_from_the_limits_in_use(tmp_path):
