@@ -5,10 +5,11 @@ import time
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from forge_ci.actions import state
+from forge_ci.actions import provider, state
 from forge_ci.actions.config import Actions
 from forge_ci.actions.provider import PERMISSIONS, GitHubActions
 from forge_ci.github.auth import login_link
+from forge_ci.github.provider import SyncFailure
 from forge_ci.main import create_app
 from sqlalchemy import text
 from test_github import PROJECT, REPO, SHA, login, reconcile, send
@@ -27,7 +28,9 @@ class FakeGitHub:
         self.busy = False
         self.fail = 0
         self.fork = False
+        self.owner = 77
         self.requests = []
+        self.pushed = {}
 
     def add(self, number, labels=("self-hosted", "forge"), status="queued", **changes):
         self.jobs[number] = (
@@ -55,6 +58,8 @@ class FakeGitHub:
         path, body = req.url.path, json.loads(req.content or "{}")
         self.requests.append((req.method, path, body))
         if path.endswith("/access_tokens"):
+            if body == {"permissions": {"metadata": "read"}}:
+                return httpx.Response(201, json=dict(token="m", expires_at="2036-01-01T00:00:00Z"))
             assert body == {
                 "repository_ids": [11 if "/1/" in path else 12],
                 "permissions": PERMISSIONS,
@@ -62,16 +67,21 @@ class FakeGitHub:
             if "/2/" in path:
                 return httpx.Response(404)
             return httpx.Response(201, json=dict(token="t", expires_at="2036-01-01T00:00:00Z"))
+        if path == "/installation/repositories":
+            assert req.headers["authorization"] == "Bearer m"
+            start = 100 * int(req.url.params["page"]) - 100
+            repos = [dict(id=k, pushed_at=v) for k, v in self.pushed.items()]
+            return httpx.Response(200, json=dict(repositories=repos[start : start + 100]))
         assert req.headers["authorization"] == "Bearer t"
         if self.fail:
             return httpx.Response(self.fail)
         path = path.removeprefix("/repos/acme/one")
         if path == "":
-            if req.headers.get("if-none-match") == str(self.private):
+            tag = f"{self.private}-{self.owner}"
+            if req.headers.get("if-none-match") == tag:
                 return httpx.Response(304)
-            return httpx.Response(
-                200, json=dict(REPO, private=self.private), headers={"ETag": str(self.private)}
-            )
+            body = dict(REPO, private=self.private, owner={"id": self.owner})
+            return httpx.Response(200, json=body, headers={"ETag": tag})
         if path == "/actions/runs":
             jobs = [j for j in self.jobs.values() if j["status"] == req.url.params["status"]]
             head = {"id": 99 if self.fork else 11}
@@ -139,22 +149,138 @@ def shift(api, seconds):
         )
 
 
-def test_quiet_repositories_are_read_less_often(forge):
+@pytest.fixture
+def many(forge, monkeypatch):
+    """Run cycles over 200 repositories and return what each one read."""
     app = forge.app.state
     api = app.actions_api
+    first = app.settings.github.projects[0]
+    extra = [first.model_copy(update=dict(id=n, name=f"acme/r{n}")) for n in range(1000, 1198)]
+    github = app.settings.github.model_copy(
+        update=dict(projects=[*app.settings.github.projects, *extra])
+    )
+    reads = []
+    monkeypatch.setattr(state, "refresh", lambda engine, cfg, api, p: reads.append(p.id))
 
     def cycle():
-        before = dict(api.polled)
-        args = (app.engine, app.settings.github, app.settings.actions, api, 1000)
-        failures = state.poll(*args)
-        return {p for p in api.polled if api.polled[p] != before.get(p)}, failures
+        reads.clear()
+        state.poll(app.engine, github, app.settings.actions, api)
+        return list(reads)
 
-    assert cycle() == ({11, 12}, {12: "access_denied"})
-    # A skipped repository keeps its last known failure.
-    assert cycle() == (set(), {12: "access_denied"})
+    return cycle
+
+
+def ago(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+
+
+def test_quiet_repositories_take_turns(many):
+    cycles = [many() for _ in range(40)]
+    assert {len(c) for c in cycles} == {state.BATCH}
+    assert len({p for c in cycles for p in c}) == 200
+
+
+def test_a_push_is_noticed_at_once(forge, many):
+    forge.fake.pushed = {n: ago(86400) for n in range(1000, 1198)}
+    many()
+    # It is on the second page of GitHub's list.
+    forge.fake.pushed[1197] = ago(5)
+    assert many()[0] == 1197
+    assert many()[0] == 1197
+    forge.fake.pushed[1197] = ago(state.RECENT + 5)
+    assert 1197 not in many()
+
+
+def test_many_pushes_take_turns(forge, many):
+    pushed = set(range(1000, 1012))
+    forge.fake.pushed = {n: ago(5) for n in pushed}
+    assert pushed <= {p for _ in range(3) for p in many()[: state.BATCH]}
+
+
+def test_newest_pushes_are_read_first_after_a_restart(forge, many):
+    forge.fake.pushed = {n: ago(90000 - n) for n in range(1000, 1198)}
+    assert many() == [1197, 1196, 1195, 1194, 1193]
+
+
+def test_repositories_that_used_forge_do_not_wait_for_the_rest(forge, many):
+    engine, cfg = forge.app.state.engine, forge.app.state.settings.actions
+    job = dict(id=1, project=11, run_id=1, workflow="Tests", name="Job", branch="main", sha=SHA)
+    job |= dict(event="push", url="", conclusion=None, labels=["forge"], trusted=True, runner=None)
+    job |= dict(created=1, started=None, completed=None)
+    for status in ("queued", "completed"):
+        with state.transaction(engine) as db:
+            state.save(db, cfg, job | dict(status=status), int(time.time()))
+        for _ in range(3):
+            read = many()
+            assert read[0] == 11 and len(read) == 1 + state.BATCH
+
+
+def test_a_failed_listing_is_paused_and_every_repository_still_gets_a_turn(forge, many):
+    forge.fake.pushed = {1000: "not a date"}
+    cycles = [many() for _ in range(40)]
+    assert len({p for c in cycles for p in c}) == 200
+    lists = [p for _, p, _ in forge.fake.requests if p == "/installation/repositories"]
+    assert len(lists) == 2  # One for each installation.
+
+
+def test_one_rate_limit_does_not_slow_every_later_cycle(forge, many, monkeypatch):
+    """Its repository waits for its turn again, but the others must not wait for it."""
+    app = forge.app.state
+    github = app.settings.github
+    monkeypatch.setattr(state, "resync", lambda *args: None)
+    answers = iter([SyncFailure("rate_limited")])
+
+    def refresh(engine, cfg, api, p):
+        if failure := next(answers, None):
+            raise failure
+
+    monkeypatch.setattr(state, "refresh", refresh)
+    first = github.projects[0]
+    extra = [first.model_copy(update=dict(id=n, name=f"acme/r{n}")) for n in range(1000, 1198)]
+    busy = github.model_copy(update=dict(projects=[*github.projects, *extra]))
+    delays = [
+        state.watch(app.engine, busy, app.settings.actions, app.actions_api)[0] for _ in range(4)
+    ]
+    assert delays == [120, 10, 10, 10]
+
+
+def test_repositories_with_jobs_are_read_before_the_listing(forge, monkeypatch):
+    """A slow listing must not make a waiting job look out of date."""
+    monkeypatch.setattr(state, "BATCH", 1)
     forge.fake.add(1)
     poll(forge)
-    assert cycle()[0] == {11}
+    forge.fake.requests.clear()
+    poll(forge)
+    paths = [path for _, path, _ in forge.fake.requests]
+    assert paths.index("/repos/acme/one") < paths.index("/installation/repositories")
+
+
+def test_few_repositories_are_all_read_without_a_listing(forge):
+    poll(forge)
+    poll(forge)
+    assert set(forge.app.state.actions_api.polled) == {11, 12}
+    assert not [p for _, p, _ in forge.fake.requests if p == "/installation/repositories"]
+
+
+def test_answers_read_often_stay_cached(monkeypatch):
+    monkeypatch.setattr(provider, "CACHED", 3)
+    full = []
+
+    def github(req):
+        if req.headers.get("if-none-match") == "tag":
+            return httpx.Response(304)
+        full.append(req.url.path)
+        return httpx.Response(200, json=req.url.path, headers={"ETag": "tag"})
+
+    with httpx.Client(transport=httpx.MockTransport(github)) as http:
+        api = GitHubActions(http, lambda p: "jwt")
+        for n in range(20):
+            assert api.read("one", "t", "/busy") == "/busy"
+            assert api.read("one", "t", f"/quiet/{n}") == f"/quiet/{n}"
+        # Another account must never get this account's answer.
+        api.read("two", "t", "/busy")
+    assert full.count("/busy") == 2
+    assert len(api.cache) == 3
 
 
 def test_repositories_with_jobs_are_listed_first(forge):
@@ -501,3 +627,21 @@ def test_workflow_job_webhook_wakes_poller_only_for_valid_events(forge):
     assert wakes == [0.0]
     assert send(forge, payload, event="workflow_job", alter=b" ").status_code == 401
     assert wakes == [0.0]
+
+
+def test_a_repository_that_changed_owner_gets_no_runner(forge):
+    """The account is checked again before each job, not only when it is enabled."""
+    project = forge.app.state.settings.github.projects[0]
+    forge.fake.add(1)
+    poll(forge)
+    project.account = 77
+    forge.fake.owner = 66
+    assert grant(forge) is None
+    assert not forge.fake.runners
+    assert poll(forge)[11] == "access_denied"
+    forge.fake.owner = 77
+    # A repository needs a poll that is newer than its last runner.
+    with forge.app.state.engine.begin() as db:
+        db.execute(text("UPDATE runners SET ended=ended-5"))
+    poll(forge)
+    assert grant(forge)

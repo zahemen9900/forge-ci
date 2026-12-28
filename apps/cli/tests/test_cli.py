@@ -1,8 +1,13 @@
 import argparse
+import base64
+import hashlib
+import io
 import json
 import re
 import subprocess
 import threading
+import zipfile
+from importlib.metadata import Distribution
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -116,6 +121,7 @@ def test_manifest_flow_requires_state_and_keeps_only_needed_secrets():
             exchange(http, "../users/x", None)
         value = exchange(http, "good", "sam")
     assert value["admin"] == {"id": 7, "login": "sam"} and "owner" not in value
+    assert (value["account"], value["account_id"]) == ("acme", 9)
 
 
 def test_permissions_match_what_the_api_requests():
@@ -137,15 +143,27 @@ def test_admin_enables_only_private_repositories(monkeypatch, tmp_path):
     raw = app(None) | {"admin": {"id": 7, "login": "sam"}}
     assert admin.configure(raw, tmp_path) == "https://github.com/apps/forge-x/installations/new"
     monkeypatch.setattr(admin, "app_jwt", lambda _: "signed")
+    sam = {"id": 7, "login": "sam", "type": "User"}
     repos = [
-        dict(id=1, full_name="sam/private", private=True),
-        dict(id=2, full_name="sam/public", private=False),
+        dict(id=1, full_name="sam/private", private=True, owner=sam),
+        dict(id=2, full_name="sam/public", private=False, owner=sam),
     ]
 
     def github(request):
         path = request.url.path
+        if path == "/app":
+            return httpx.Response(200, json={"id": 5, "owner": sam})
         if path == "/app/installations":
-            return httpx.Response(200, json=[{"id": 3}, {"id": 4, "suspended_at": "2026-01-01"}])
+            stranger = {"id": 66, "login": "stranger", "type": "Organization"}
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": 3, "account": sam},
+                    {"id": 4, "account": sam, "suspended_at": "2026-01-01"},
+                    # Possible only if someone makes this private app public on GitHub.
+                    {"id": 6, "account": stranger},
+                ],
+            )
         if path == "/app/installations/3/access_tokens":
             return httpx.Response(201, json={"token": "short"})
         assert path == "/installation/repositories"
@@ -309,14 +327,17 @@ def test_connecting_organization_preserves_personal_repos(tmp_path, monkeypatch)
 
     def remote(req):
         number = int(req.headers["authorization"].split()[1])
+        owner = {"id": number + 100, "login": "sam" if number == 5 else "team"}
+        if req.url.path == "/app":
+            return httpx.Response(200, json={"id": number, "owner": owner})
         if req.url.path == "/app/installations":
-            return httpx.Response(200, json=[{"id": number * 10}])
+            return httpx.Response(200, json=[{"id": number * 10, "account": owner}])
         if req.url.path.endswith("/access_tokens"):
             assert req.url.path == f"/app/installations/{number * 10}/access_tokens"
             return httpx.Response(201, json={"token": str(number)})
         name = "sam/api" if number == 5 else "team/web"
         return httpx.Response(
-            200, json={"repositories": [dict(id=number, private=True, full_name=name)]}
+            200, json={"repositories": [dict(id=number, private=True, full_name=name, owner=owner)]}
         )
 
     with httpx.Client(transport=httpx.MockTransport(remote)) as http:
@@ -375,10 +396,108 @@ def test_installer_tuning_and_prebaked_runner_dockerfile():
     script = (cli.REMOTE / "install.sh").read_text()
     assert "CPUWeight=10" in script and "IOWeight=10" in script
     assert "Options=loop,nodev,nosuid,noatime,commit=60" in script
-    assert "local max_cpu=$((CPUS > 1 ? CPUS - 1 : 1))" in script
-    assert "local max_memory=$((RAM * 70 / 100))" in script
     dockerfile = (cli.REMOTE / "Dockerfile").read_text()
     assert "ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache" in dockerfile
     assert "for major in 22 24;" in dockerfile
     assert "SHASUMS256.txt" in dockerfile and "sha256sum -c --quiet" in dockerfile
     assert "x64.complete" in dockerfile and "UV_SHA256=" in dockerfile
+
+
+def test_upgrading_starts_from_the_limits_in_use(tmp_path):
+    script = str(cli.REMOTE / "install.sh")
+    functions = subprocess.run(
+        ["sed", "-n", "/^clamp() {/,/^}/p;/^saved() {/,/^}/p;/^facts() {/,/^}/p", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    image = tmp_path / "runner.img"
+
+    def facts(cpus=8, **given):
+        shell = f"""set -euo pipefail
+nproc() {{ echo {cpus}; }}
+{functions}
+facts
+echo "$CPU $MEMORY $STORE_GB $RESERVE"
+"""
+        done = subprocess.run(
+            ["bash", "-c", shell],
+            env={"PATH": "/usr/bin:/bin", "IMAGE": str(image), "ETC": str(tmp_path)}
+            | {"UNITS": str(tmp_path)}
+            | given,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.split()
+
+    suggested = facts()
+    with image.open("wb") as file:
+        file.truncate(23 * 1024**3)
+    (tmp_path / "forgeci.slice").write_text("[Slice]\nCPUQuota=300%\nMemoryMax=1100M\n")
+    (tmp_path / "worker.env").write_text("FORGE_WORKER_DISK_RESERVE_MB=51200\n")
+    assert facts() == ["3", "1100", "23", "51200"] != suggested
+    # New answers win, except for the disk, which keeps its first size.
+    given = facts(CPU="2", MEMORY="1200", STORE_GB="40", RESERVE="6000")
+    assert given == ["2", "1200", "23", "6000"]
+    # Every limit that setup accepts is kept: all cores but one, and 70% of memory.
+    assert facts(cpus=4)[0] == "3"
+    ram = int(re.search(r"MemTotal: +(\d+)", Path("/proc/meminfo").read_text())[1]) // 1024
+    most = ram * 70 // 100
+    (tmp_path / "forgeci.slice").write_text(f"CPUQuota=700%\nMemoryMax={most}M\n")
+    assert facts()[:2] == ["7", str(most)]
+    # A VPS that became smaller gets limits that fit it again.
+    assert facts(cpus=4)[0] == "2"
+    (tmp_path / "forgeci.slice").write_text(f"MemoryMax={most + 1}M\n")
+    assert facts()[1] == suggested[1]
+    (tmp_path / "forgeci.slice").write_text("MemoryMax=99999999M\n")
+    assert facts()[:2] == suggested[:2]
+
+
+def installed(folder, **changed):
+    """A package folder as an installer leaves it."""
+    info = "forge_ci-9.8.7.dist-info"
+    files = {
+        "forge_ci/admin.py": b"code",
+        "forge_ci/static/index.html": b"<p>",
+        f"{info}/METADATA": b"Metadata-Version: 2.4\nName: forge-ci\nVersion: 9.8.7\n",
+        f"{info}/WHEEL": b"Wheel-Version: 1.0\n",
+        f"{info}/licenses/LICENSE": b"MIT",
+        f"{info}/direct_url.json": b'{"url": "file:///home/someone"}',
+        "forge_ci/__pycache__/admin.pyc": b"compiled",
+        "other/secret.py": b"not ours",
+    }
+    lines = ["../../bin/forge,,", f"{info}/RECORD,,"]
+    for name, content in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(changed.get(path.stem, content))
+        digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).decode().rstrip("=")
+        lines.append(f"{name},sha256={digest},{len(content)}")
+    (folder / info / "RECORD").write_text("\n".join(lines))
+    return Distribution.at(folder / info)
+
+
+def test_the_vps_gets_the_installed_files_and_nothing_else(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "distribution", lambda _: installed(tmp_path))
+    monkeypatch.setattr(httpx, "get", lambda *_, **__: pytest.fail("downloaded something"))
+    name, content = cli.repack()
+    assert name == "forge_ci-9.8.7-py3-none-any.whl"
+    with zipfile.ZipFile(io.BytesIO(content)) as wheel:
+        info = "forge_ci-9.8.7.dist-info"
+        assert sorted(wheel.namelist()) == [
+            f"{info}/METADATA",
+            f"{info}/RECORD",
+            f"{info}/WHEEL",
+            f"{info}/licenses/LICENSE",
+            "forge_ci/admin.py",
+            "forge_ci/static/index.html",
+        ]
+        record = wheel.read(f"{info}/RECORD").decode()
+    assert len(record.splitlines()) == 6 and "someone" not in record
+
+
+def test_changed_files_are_not_sent_to_the_vps(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "distribution", lambda _: installed(tmp_path, admin=b"edited"))
+    with pytest.raises(Failure, match="Reinstall"):
+        cli.repack()

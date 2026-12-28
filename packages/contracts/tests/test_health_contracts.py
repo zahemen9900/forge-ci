@@ -1,4 +1,6 @@
+import tomllib
 from importlib.metadata import version
+from pathlib import Path
 
 import pytest
 from forge_contracts.health import HealthCheck, LiveHealthResponse, ReadyHealthResponse
@@ -9,7 +11,8 @@ def test_live_health_defaults():
     assert LiveHealthResponse().model_dump() == dict(
         status="ok", service="forge-ci", version=version("forge-ci")
     )
-    assert version("forge-ci") == "0.1.0"
+    project = tomllib.loads((Path(__file__).parents[3] / "pyproject.toml").read_text())
+    assert version("forge-ci") == project["project"]["version"]
 
 
 @pytest.mark.parametrize("status", ["ok", "unavailable"])

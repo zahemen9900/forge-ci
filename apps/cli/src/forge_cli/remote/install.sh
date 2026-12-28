@@ -36,6 +36,10 @@ clamp() {
   echo "$v"
 }
 
+saved() {
+  sed -n "s/^$1=\([0-9]\{1,9\}\).*/\1/p" "$2" 2>/dev/null | head -n 1 || true
+}
+
 facts() {
   . /etc/os-release
   OS="$ID $VERSION_ID"
@@ -46,6 +50,21 @@ facts() {
   read -r DISK FREE < <(df -Pm /var/lib | awk 'NR==2{print $2, $4}')
   INSTALLED=no
   [ ! -e "$IMAGE" ] || INSTALLED=yes
+  # Match the worker, which leaves at least one core and 30% of RAM for the host.
+  MAX_CPU=$((CPUS > 1 ? CPUS - 1 : 1))
+  MAX_MEMORY=$((RAM * 70 / 100))
+  if [ "$INSTALLED" = yes ]; then
+    # Keep the limits in use, unless this server became too small for them.
+    local cpu memory
+    cpu=$(saved CPUQuota "$UNITS/forgeci.slice")
+    memory=$(saved MemoryMax "$UNITS/forgeci.slice")
+    cpu=$((${cpu:-0} / 100))
+    if ((cpu >= 1 && cpu <= MAX_CPU)); then CPU=${CPU:-$cpu}; fi
+    if ((${memory:-0} >= 900 && memory <= MAX_MEMORY)); then MEMORY=${MEMORY:-$memory}; fi
+    RESERVE=${RESERVE:-$(saved FORGE_WORKER_DISK_RESERVE_MB "$ETC/worker.env")}
+    # The runner disk keeps its first size.
+    STORE_GB=$(($(stat -c %s "$IMAGE") / 1073741824))
+  fi
   MEMORY=${MEMORY:-$(clamp $((RAM / 3)) 1024 12288)}
   CPU=${CPU:-$(clamp $((CPUS / 2)) 1 64)}
   STORE_GB=${STORE_GB:-$(clamp $((FREE / 5120)) 12 60)}
@@ -62,11 +81,8 @@ problems() {
   [ -d /run/systemd/system ] || echo "systemd is required."
   ((CPUS >= 2)) || echo "At least 2 CPU cores are required."
   ((RAM >= 1900)) || echo "At least 2 GiB of RAM is required."
-  local max_cpu=$((CPUS > 1 ? CPUS - 1 : 1))
-  local max_memory=$((RAM * 70 / 100))
-  # Match the worker, which leaves at least one core and 30% of RAM for the host.
-  ((MEMORY >= 900 && MEMORY <= max_memory)) || echo "The memory budget must be 900 to $max_memory MiB."
-  ((CPU >= 1 && CPU <= max_cpu)) || echo "The CPU budget must be 1 to $max_cpu cores."
+  ((MEMORY >= 900 && MEMORY <= MAX_MEMORY)) || echo "The memory budget must be 900 to $MAX_MEMORY MiB."
+  ((CPU >= 1 && CPU <= MAX_CPU)) || echo "The CPU budget must be 1 to $MAX_CPU cores."
   ((STORE_GB >= 12)) || echo "The runner disk must be at least 12 GiB."
   if [ "$INSTALLED" = no ]; then
     ((FREE - STORE_GB * 1024 >= RESERVE)) ||
@@ -523,10 +539,10 @@ admin() {
       (cd "$DATA" && runuser -u "$API_USER" -- env FORGE_CI_DATABASE_PATH="$DATA/forge-ci.db" \
         "$python" -m forge_ci.admin login-link)
       ;;
-    accounts)
-      (cd "$ETC" && "$python" -m forge_ci.admin accounts)
+    accounts | installations)
+      (cd "$ETC" && "$python" -m forge_ci.admin "$1")
       ;;
-    github | add-github | repositories | public-url)
+    github | add-github | approve | repositories | public-url)
       (cd "$ETC" && flock .github.lock "$python" -m forge_ci.admin "$@")
       systemctl restart forge-ci-api.service
       ;;

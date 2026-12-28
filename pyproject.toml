@@ -4,14 +4,26 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forge-ci"
-version = "0.1.0"
+version = "0.1.1"
+description = "Run your GitHub Actions jobs on a VPS you already pay for"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["ci", "github-actions", "self-hosted-runner", "vps"]
+classifiers = [
+ "Development Status :: 3 - Alpha", "Environment :: Console", "Operating System :: POSIX :: Linux",
+ "Programming Language :: Python :: 3.12", "Topic :: Software Development :: Build Tools",
+]
 requires-python = ">=3.12,<3.13"
 dependencies = [
  "fastapi>=0.115,<1", "uvicorn[standard]>=0.30,<1", "pydantic>=2.9,<3",
  "pydantic-settings>=2.6,<3", "sqlalchemy>=2.0,<3", "alembic>=1.13,<2","httpx>=0.27,<1","pyjwt[crypto]>=2.10,<3","defusedxml>=0.7,<1"
 ]
+
+[project.urls]
+Homepage = "https://github.com/zahemen9900/forge-ci"
+Security = "https://github.com/zahemen9900/forge-ci/blob/main/docs/security.md"
+Releases = "https://github.com/zahemen9900/forge-ci/releases"
 
 [project.scripts]
 forge = "forge_cli.__main__:main"

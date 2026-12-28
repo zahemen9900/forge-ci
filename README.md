@@ -1,14 +1,14 @@
-<h1><img src="apps/dashboard/public/forge.svg" alt="" width="36" align="center"> Forge CI</h1>
+<h1><img src="https://raw.githubusercontent.com/zahemen9900/forge-ci/main/apps/dashboard/public/forge.svg" alt="" width="36" align="center"> Forge CI</h1>
 
 Run your GitHub Actions jobs on a VPS you already pay for.
 
 Install one command on your computer and point it at your VPS. Then change `runs-on` in a workflow. Your other services on that VPS keep priority, and no port is opened.
 
-> **Status: pre-release.** Forge CI is available under the [MIT license](LICENSE) and is not on PyPI yet. It runs real GitHub Actions jobs on Ubuntu 24.04. Debian 12 was only installed in a VM, and Ubuntu 22.04 is untested. See [what has been tested](docs/superpowers/plans/2026-12-27-forge-ci-v1.md#execution-record).
+> **Status: early.** Forge CI is available under the [MIT license](https://github.com/zahemen9900/forge-ci/blob/main/LICENSE). It runs real GitHub Actions jobs on Ubuntu 24.04. Debian 12 was only installed in a VM, and Ubuntu 22.04 is untested. See [what has been tested](https://github.com/zahemen9900/forge-ci/blob/main/docs/superpowers/plans/2026-12-27-forge-ci-v1.md#execution-record).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img src="docs/images/overview-light.png" alt="Forge CI showing a running dashboard build, the queue, and recent job durations with sample data">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/zahemen9900/forge-ci/main/docs/images/overview-dark.png">
+  <img src="https://raw.githubusercontent.com/zahemen9900/forge-ci/main/docs/images/overview-light.png" alt="Forge CI showing a running dashboard build, the queue, and recent job durations with sample data">
 </picture>
 
 ## What you need
@@ -19,6 +19,16 @@ Install one command on your computer and point it at your VPS. Then change `runs
 - Docker's own packages or no Docker at all. If `docker.io` from Ubuntu or Debian is installed, setup stops, because replacing it could stop your containers.
 - A **private** GitHub repository. Public ones are refused because a stranger's pull request could run code on your VPS.
 
+## Install
+
+Use Linux, or WSL on Windows, with [uv](https://docs.astral.sh/uv/getting-started/installation/):
+
+```sh
+uv tool install --python 3.12 forge-ci
+```
+
+To upgrade later, run `uv tool upgrade forge-ci`, then `forge setup` to bring the VPS to the same version.
+
 ## Set it up
 
 ```sh
@@ -27,7 +37,7 @@ forge
 
 It asks how you log in to your VPS, shows what CI would be allowed to use, installs after you agree, connects GitHub in your browser and opens the dashboard. Paste an address or your whole `ssh` command. Run `forge` again to see the commands you need day to day.
 
-Choose **Both personal and organization repositories** to connect your account and one or more organizations. Approve each private app in the browser. To add another owner later, run `forge github`. Existing repositories stay connected. For an older installation, upgrade the CLI and VPS together with `forge setup` before adding owners.
+To connect GitHub, pick your personal account or an organization on GitHub's own page, select private repositories, then confirm in the terminal. You never type a name. Run `forge github` to add another account later. Existing connections keep working. For an older installation, upgrade the CLI and VPS together with `forge setup` first. Read about [who can install the app](https://github.com/zahemen9900/forge-ci/blob/main/docs/security.md#the-app-is-public).
 
 Then change one line in a workflow:
 
@@ -45,13 +55,13 @@ Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm
 |---|---|
 | `forge open` | Open the dashboard on your computer |
 | `forge setup` | Go through setup again to upgrade, change limits or use another VPS |
-| `forge github` | Add a personal account or organizations and select repositories |
+| `forge github` | Pick a personal account or organization on GitHub and select repositories |
 | `forge repos` | Refresh the list after you change the app's repositories on GitHub |
 | `forge status` | Show services and recent messages |
-| `forge host cloudflare` or `forge host vercel` | Prepare a [hosted dashboard](docs/hosting.md) with GitHub sign-in |
+| `forge host cloudflare` or `forge host vercel` | Prepare a [hosted dashboard](https://github.com/zahemen9900/forge-ci/blob/main/docs/hosting.md) with GitHub sign-in |
 | `forge uninstall` | Remove Forge CI. Add `--purge` to delete history and credentials too. |
 
-For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --yes` installs without questions, and `forge github` connects GitHub. `forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. The runner disk keeps its first size.
+For scripts, `forge check me@my-vps` only reports, `forge connect me@my-vps --yes` installs without questions, and `forge github --organization NAME --admin YOUR-LOGIN` starts a private app for one organization. `forge connect` accepts `--memory-mb`, `--cpus`, `--disk-gb` and `--reserve-gb` to change the limits. Run it again to upgrade or resize. It keeps the limits you do not change, and the runner disk keeps its first size.
 
 ## Inspect a job
 
@@ -66,11 +76,11 @@ Open **Runs** and choose a job, or select **View in runs** in a job's details. T
 
 ## How it works
 
-The API, scheduler and worker run on the VPS and ask GitHub for queued jobs. Each job gets a new container that is deleted afterwards. Your computer is only needed to look at the dashboard. Read more about the [architecture](docs/architecture.md), [security](docs/security.md) and [worker](docs/worker-runtime.md).
+The API, scheduler and worker run on the VPS and ask GitHub for queued jobs. Each job gets a new container that is deleted afterwards. Your computer is only needed to look at the dashboard. Read more about the [architecture](https://github.com/zahemen9900/forge-ci/blob/main/docs/architecture.md), [security](https://github.com/zahemen9900/forge-ci/blob/main/docs/security.md) and [worker](https://github.com/zahemen9900/forge-ci/blob/main/docs/worker-runtime.md).
 
 ## Develop
 
-Use Linux, Make, rsync, uv with Python 3.12, Node 24.20.0 (see `apps/dashboard/.nvmrc`) and npm 11.19.0.
+Use Linux, Make, rsync, `bubblewrap`, `busybox-static`, uv with Python 3.12, Node 24.20.0 (see `apps/dashboard/.nvmrc`) and npm 11.19.0.
 
 1. Run `make setup` to install locked dependencies and Chromium.
 2. Run `make migrate` to create the local database.
@@ -88,7 +98,7 @@ The API reads process variables first, then an optional `.env` in the working di
 | FORGE_CI_DATABASE_PATH | var/forge-ci/forge-ci.db | Local SQLite file |
 | FORGE_CI_LOG_LEVEL | INFO | DEBUG, INFO, WARNING or ERROR |
 | FORGE_CI_PUBLIC_BASE_URL | unset | HTTPS origin of a hosted dashboard |
-| FORGE_CI_GITHUB | unset | Private JSON written by `forge github`. See the [GitHub guide](docs/github-app.md). |
+| FORGE_CI_GITHUB | unset | Private JSON written by `forge github`. See the [GitHub guide](https://github.com/zahemen9900/forge-ci/blob/main/docs/github-app.md). |
 | FORGE_CI_ACTIONS | unset | Private JSON written by the installer. Enables Actions jobs. |
 | FORGE_CI_PROXY_TARGET | http://127.0.0.1:8420 | Vite process only. Where the development dashboard finds the API. |
 
@@ -99,7 +109,9 @@ The API reads process variables first, then an optional `.env` in the working di
 | `make lint`, `make typecheck` | Python and dashboard static checks |
 | `make test`, `make test-integration` | Unit tests, migrations and server checks |
 | `make test-security` | Bandit static scan |
-| `make build` | Dashboard, Python source distribution and wheel |
+| `make build` | Dashboard and package, installed once to check it |
 | `make test-e2e` | Browser tests, including recovery of an installed wheel |
+
+To publish a version, see [releasing](https://github.com/zahemen9900/forge-ci/blob/main/docs/releasing.md).
 
 Readiness returns 503 until the database is migrated. Never reset a database to fix a revision mismatch. Back it up before upgrading.

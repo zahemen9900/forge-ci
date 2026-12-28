@@ -6,7 +6,7 @@ import { useProjects, useSession } from "../../api/github";
 import { Loading } from "../../components/Loading";
 import { RepoList } from "../../components/RepoList";
 const commands = [
-  ["forge github", "Add personal or organization repositories"],
+  ["forge github", "Connect an account or change repositories"],
   ["forge repos", "Refresh the repositories you enabled on GitHub"],
   ["forge setup", "Upgrade Forge CI or change its CPU and memory limits"],
   ["forge status", "Show services and recent messages"],

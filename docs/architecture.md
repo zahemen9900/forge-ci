@@ -12,7 +12,7 @@ Everything that must keep working while your computer sleeps runs on the VPS.
 
 ## A GitHub Actions job
 
-1. The API polls each enabled repository for queued jobs labelled `forge`. Unchanged answers are cached with ETags.
+1. The API polls each enabled repository for queued jobs labelled `forge`. Unchanged answers are cached with ETags. Repositories with unfinished jobs are read every cycle. The others take turns, five per cycle from each of three groups: pushed to in the last ten minutes, used Forge before, and the rest. One listing per 100 repositories shows the pushes.
 2. The worker polls the API and reports whether the host has room. If it does and a job waits, the API asks GitHub for a just-in-time runner configuration. It works for one job and is never stored.
 3. The worker starts a container and reads its real limits back from the kernel. Only then does it pass in the configuration, through stdin.
 4. GitHub's own runner takes one job and exits. The worker deletes the container and reports the result.
@@ -30,4 +30,4 @@ SQLite in WAL mode holds state. Use one API process per database. Migrations are
 
 ## GitHub
 
-The App's private key stays with the API account. Tokens are short-lived and limited to one repository. Pull requests are read by polling. Signed webhooks are supported but optional. See the [GitHub guide](github-app.md).
+The App's private key stays with the API account. An app that any account can install carries a list of approved accounts, and the API refuses to load a repository outside it. Tokens are short-lived. A token that can read jobs or add a runner is limited to one repository. The listing token covers the installation but can read metadata only. Pull requests are read by polling. Signed webhooks are supported but optional. See the [GitHub guide](github-app.md).

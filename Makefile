@@ -44,6 +44,8 @@ dashboard:
 	uv export -q --locked --no-dev --no-emit-project --format requirements-txt -o apps/cli/src/forge_cli/remote/requirements.txt
 
 build: dashboard
-	uv build
+	rm -f dist/forge_ci-*
+	uv build --wheel
+	bash scripts/check-package.sh
 
 verify: lint typecheck test test-integration test-security build test-e2e

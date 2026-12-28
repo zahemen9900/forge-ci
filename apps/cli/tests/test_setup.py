@@ -123,6 +123,14 @@ def test_limits_keep_the_last_working_answer(monkeypatch, capsys):
     assert "1 to 2 cores" in capsys.readouterr().out
 
 
+def test_an_installed_server_is_not_asked_for_a_disk_size(monkeypatch, capsys):
+    facts = dict(line.split("=", 1) for line in FACTS.splitlines()) | {"installed": "yes"}
+    answers(monkeypatch, "n", "", "", "50", "")
+    _, options = wizard.limits(lambda _: facts)
+    assert options == ["--cpus=2", "--memory-mb=5330", "--reserve-mb=51200"]
+    assert "keeps its size" in capsys.readouterr().out
+
+
 def run_setup(monkeypatch, home, installer):
     fake_ssh(
         monkeypatch,
@@ -234,64 +242,3 @@ def test_a_taken_port_is_refused_before_a_sign_in_link_exists(monkeypatch, busy)
     monkeypatch.setattr(Server, "sudo", lambda *_, **__: pytest.fail("asked for a link"))
     with pytest.raises(Failure, match=f"Port {busy} is already in use"):
         cli.tunnel(argparse.Namespace(local_port=busy, no_browser=False))
-
-
-def test_personal_and_multiple_organizations(monkeypatch):
-    _, left = answers(monkeypatch, "3", "acme", "y", "lab", "n")
-    assert wizard.owners() == [None, "acme", "lab"]
-    assert not left
-
-
-def test_github_reuses_personal_app_and_attaches_org(monkeypatch):
-    import json
-
-    calls = []
-    urls = []
-
-    class Saved:
-        def sudo(self, *command, data=None):
-            calls.append(command[-1])
-            if command[-1] == "accounts":
-                return json.dumps(
-                    {
-                        "owner": "sam",
-                        "apps": [
-                            {
-                                "account": "sam",
-                                "url": "https://github.com/apps/personal/installations/new",
-                            }
-                        ],
-                    }
-                )
-            if command[-1] == "add-github":
-                assert json.loads(data)["account"] == "acme"
-                return "https://github.com/apps/team/installations/new"
-            assert command[-1] == "repositories"
-            return "[]"
-
-    class Setup:
-        url = "http://127.0.0.1:8888/"
-
-        def __init__(self, name, public, org):
-            assert org == "acme"
-
-        def wait(self):
-            return "fixture"
-
-        def server_close(self):
-            pass
-
-    def exchange(http, code, admin):
-        assert admin == "sam"
-        return {"account": "acme", "admin": {"login": "sam"}}
-
-    monkeypatch.setattr(cli.Server, "load", lambda: Saved())
-    monkeypatch.setattr(cli, "Setup", Setup)
-    monkeypatch.setattr(cli, "exchange", exchange)
-    monkeypatch.setattr(cli, "browse", urls.append)
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(wizard, "owners", lambda: [None, "acme"])
-    monkeypatch.setattr("builtins.input", lambda prompt: "")
-    cli.github(argparse.Namespace(name=None, organization=None, admin=None, public_url=None))
-    assert calls == ["accounts", "repositories", "add-github", "repositories"]
-    assert "personal" in urls[0] and "team" in urls[-1]

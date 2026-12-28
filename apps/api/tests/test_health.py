@@ -3,12 +3,13 @@ import threading
 from fastapi.testclient import TestClient
 from forge_ci.config import Settings
 from forge_ci.main import create_app
+from forge_contracts import FORGE_CI_VERSION
 
 
 def test_live_and_ready(migrated_app):
     with TestClient(migrated_app[0]) as client:
         assert client.get("/health/live").json() == dict(
-            status="ok", service="forge-ci", version="0.1.0"
+            status="ok", service="forge-ci", version=FORGE_CI_VERSION
         )
         r = client.get("/health/ready")
         assert r.status_code == 200

@@ -2,6 +2,7 @@
 
 import logging
 import time
+from collections.abc import Iterator
 from typing import Any
 from uuid import uuid4
 
@@ -24,6 +25,11 @@ LEASE = 90
 IDLE = 120
 KEEP = 30 * 86400
 RESYNC = 300
+# Quiet repositories read in one cycle, from each group in `due`.
+BATCH = 5
+# A push can start jobs for a while, such as when its pull request is opened.
+RECENT = 600
+PAUSE = 120
 FAILURES = (
     SyncFailure,
     httpx.HTTPError,
@@ -157,27 +163,59 @@ def resync(engine: Engine, cfg: GitHub) -> None:
         )
 
 
-def poll(
-    engine: Engine, github: GitHub, cfg: Actions, api: GitHubActions, quiet: float = 0
-) -> dict[int, str]:
-    """Return a failure code per repository. One bad repository cannot stop the others.
+def pushes(github: GitHub, api: GitHubActions) -> dict[int, int]:
+    """When each repository last received a push. One request covers 100 repositories."""
+    found: dict[int, int] = {}
+    if len(github.projects) <= BATCH:
+        return found
+    for installation, p in {p.installation: p for p in github.projects}.items():
+        if time.monotonic() < api.paused.get(installation, 0):
+            continue
+        try:
+            found |= api.pushes(p)
+        except FAILURES:
+            # Every repository still gets its turn, and reading it reports the problem.
+            api.paused[installation] = time.monotonic() + PAUSE
+    return found
 
-    Repositories with unfinished jobs are always read. Others wait `quiet` seconds.
+
+def due(engine: Engine, github: GitHub, api: GitHubActions) -> Iterator[Project]:
+    """Choose what to read now, so that many repositories do not delay each other.
+
+    Repositories with unfinished jobs are always read. The others take turns in three
+    groups: just pushed to, ran a job here before, and the rest.
     """
     with engine.connect() as db:
-        busy = {
-            r["project"]
-            for r in rows(db, "SELECT DISTINCT project FROM actions_jobs WHERE status!='completed'")
-        }
+        found = rows(
+            db, "SELECT project,max(status!='completed') busy FROM actions_jobs GROUP BY project"
+        )
+    used = {r["project"]: r["busy"] for r in found}
+    # A slow listing must not make a waiting job look out of date, so these come first.
+    yield from (p for p in github.projects if used.get(p.id))
+    pushed = pushes(github, api)
+    recent = time.time() - RECENT
+    groups: tuple[list[Project], ...] = ([], [], [])
     for p in github.projects:
-        if p.id not in busy and time.monotonic() - api.polled.get(p.id, -quiet) < quiet:
-            continue
+        if not used.get(p.id):
+            groups[0 if pushed.get(p.id, 0) >= recent else 1 if p.id in used else 2].append(p)
+    for group in groups:
+        # The longest wait comes first. After a restart, that is the newest push.
+        group.sort(key=lambda p: (api.polled.get(p.id, 0.0), -pushed.get(p.id, 0)))
+        yield from group[:BATCH]
+
+
+def poll(engine: Engine, github: GitHub, cfg: Actions, api: GitHubActions) -> dict[int, str]:
+    """Return a failure code per repository. One bad repository cannot stop the others."""
+    api.limited = False
+    for p in due(engine, github, api):
         api.polled[p.id] = time.monotonic()
         try:
             refresh(engine, cfg, api, p)
             api.failures.pop(p.id, None)
         except FAILURES as exc:
-            api.failures[p.id] = exc.code if isinstance(exc, SyncFailure) else "provider_error"
+            code = exc.code if isinstance(exc, SyncFailure) else "provider_error"
+            api.failures[p.id] = code
+            api.limited |= code == "rate_limited"
     try:
         tidy(engine, github, api)
     except FAILURES as exc:
@@ -265,13 +303,14 @@ def watch(
     known = dict(api.failures)
     try:
         resync(engine, github)
-        failures = poll(engine, github, cfg, api, 2 * len(github.projects))
+        failures = poll(engine, github, cfg, api)
     except SQLAlchemyError:
         return 15, {}
     for project, code in failures.items():
         if known.get(project) == code:
             continue
         logger.warning("Repository %s: %s", project, code)
-    if "rate_limited" in failures.values():
+    # An older failure stays listed until that repository's next turn. It must not slow the rest.
+    if api.limited:
         return 120, failures
     return 10, failures

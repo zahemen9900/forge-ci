@@ -1,6 +1,6 @@
 # GitHub App guide
 
-`forge github` creates a private GitHub App that you own, stores its key on your VPS and enables the private repositories you select. This page explains the settings behind it.
+`forge github` creates one GitHub App that you own, stores its key on your VPS and enables the private repositories you select. This page explains the settings behind it.
 
 | Permission | Why |
 |---|---|
@@ -9,15 +9,32 @@
 | Pull requests: read | Show open pull requests |
 | Metadata: read | Required by GitHub |
 
-Each token Forge CI requests covers one repository. The dashboard's pull request reads ask for pull request access only. Webhooks are off because the VPS polls. The automated tests use a simulated GitHub.
+Each token that can read jobs or add a runner covers one repository. To notice pushes quickly, Forge CI also uses a token that covers every repository you selected in an account but can read only metadata, such as names and dates. The dashboard's pull request reads ask for pull request access only. Webhooks are off because the VPS polls. The automated tests use a simulated GitHub.
 
-## Personal and organization repositories
+## Connect accounts
 
-1. Run `forge github` in a terminal. Choose personal repositories, organizations or both. Enter each organization name separately. For an organization-only setup, give your personal GitHub username as the Forge administrator.
-2. Complete the browser prompts for each owner. Select only private repositories whose contributors you trust. If an organization requires approval, run `forge repos` after approval.
-3. Later, use `forge github --organization NAME` to add another organization. For an existing app, change the selected repositories in GitHub's installation settings and run `forge repos`.
+1. Run `forge github` in a terminal. The first time, GitHub asks you to create the app. Do this while signed in to your personal account, which then manages Forge CI.
+2. GitHub lists your personal account and your organizations. Pick one and select only private repositories whose contributors you trust. If you do not own an organization, GitHub may ask its owner to approve the app first. Run `forge github` again after they do.
+3. Return to the terminal and press Enter. GitHub confirms in the browser that it is you. Forge then connects your personal account, or asks before it connects an organization.
+4. Answer yes to connect another account, or run `forge github` again later.
 
-Each owner has a separate private app and signing key. The first app remains responsible for hosted sign-in and optional webhooks. Additional apps use polling. All repositories share the VPS and runner slot. The original administrator manages all installations. Organization membership by itself grants no dashboard access. Refresh replaces the repository list only after reading every installation successfully. Public, suspended and deselected repositories are excluded.
+To change the selected repositories, run `forge github` and pick the account on GitHub again. If you changed them directly on GitHub, run `forge repos`. With more than 20 repositories it prints a count for each account. Use `forge repos --all` to see every name.
+
+A push is usually noticed within about 15 seconds, even with hundreds of repositories. Forge CI checks five recently pushed repositories at a time, so a burst of pushes to many of them takes longer. In an account with more than 5,000 selected repositories, only the first 5,000 get this priority. Jobs that start without a push, such as scheduled or manual ones, can wait longer the first time a repository uses Forge CI: about 15 seconds for every five repositories. Select only the repositories you need to keep that short.
+
+GitHub shows this list only for a public app, so other people can install the app too. Forge uses only the accounts you approved. See [security](security.md#the-app-is-public). If you remove the app from an account and install it again, approve it again with `forge github`.
+
+The sign-in returns to `127.0.0.1` on one of the ports 8431 to 8435. Forge registers these addresses when it creates the app.
+
+### Separate private apps
+
+Older versions created one private app for each account. Those apps keep working and need no change. `forge github` then first asks whether to pick an account on GitHub or change the repositories of an account you already connected. If you also install the shared app on an account that has its own app, Forge ignores the second installation.
+
+Forge recognises a connected account by its number, so renaming it on GitHub is fine. `forge repos` picks up the new name. Older versions could connect a renamed account twice. In that case the connection you added first keeps each repository that both can reach, and the other adds the rest. To tidy up, uninstall the extra app from the account on GitHub. Do not delete the app itself, because Forge still checks it at each refresh.
+
+For scripts, or if you want GitHub itself to refuse every other account, use `forge github --organization NAME --admin YOUR-LOGIN`. It creates a private app for that organization. You still approve it in the browser, and then run `forge repos`.
+
+The first app remains responsible for hosted sign-in and optional webhooks. Additional apps use polling. All repositories share the VPS and runner slot. One administrator manages all accounts. Organization membership by itself grants no dashboard access. Refresh replaces the repository list only after reading every approved account successfully. Public, suspended and deselected repositories are excluded.
 
 ## Manual configuration
 
