@@ -139,6 +139,24 @@ def shift(api, seconds):
         )
 
 
+def test_quiet_repositories_are_read_less_often(forge):
+    app = forge.app.state
+    api = app.actions_api
+
+    def cycle():
+        before = dict(api.polled)
+        args = (app.engine, app.settings.github, app.settings.actions, api, 1000)
+        failures = state.poll(*args)
+        return {p for p in api.polled if api.polled[p] != before.get(p)}, failures
+
+    assert cycle() == ({11, 12}, {12: "access_denied"})
+    # A skipped repository keeps its last known failure.
+    assert cycle() == (set(), {12: "access_denied"})
+    forge.fake.add(1)
+    poll(forge)
+    assert cycle()[0] == {11}
+
+
 def test_one_job_from_queue_to_result(forge):
     forge.fake.add(2)
     forge.fake.add(1)

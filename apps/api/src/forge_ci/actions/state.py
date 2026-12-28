@@ -152,19 +152,32 @@ def resync(engine: Engine, cfg: GitHub) -> None:
         )
 
 
-def poll(engine: Engine, github: GitHub, cfg: Actions, api: GitHubActions) -> dict[int, str]:
-    """Return a failure code per repository. One bad repository cannot stop the others."""
-    failures: dict[int, str] = {}
+def poll(
+    engine: Engine, github: GitHub, cfg: Actions, api: GitHubActions, quiet: float = 0
+) -> dict[int, str]:
+    """Return a failure code per repository. One bad repository cannot stop the others.
+
+    Repositories with unfinished jobs are always read. Others wait `quiet` seconds.
+    """
+    with engine.connect() as db:
+        busy = {
+            r["project"]
+            for r in rows(db, "SELECT DISTINCT project FROM actions_jobs WHERE status!='completed'")
+        }
     for p in github.projects:
+        if p.id not in busy and time.monotonic() - api.polled.get(p.id, -quiet) < quiet:
+            continue
+        api.polled[p.id] = time.monotonic()
         try:
             refresh(engine, cfg, api, p)
+            api.failures.pop(p.id, None)
         except FAILURES as exc:
-            failures[p.id] = exc.code if isinstance(exc, SyncFailure) else "provider_error"
+            api.failures[p.id] = exc.code if isinstance(exc, SyncFailure) else "provider_error"
     try:
         tidy(engine, github, api)
     except FAILURES as exc:
         logger.warning("Runner cleanup failed: %s", type(exc).__name__)
-    return failures
+    return dict(api.failures)
 
 
 def reserve(engine: Engine, cfg: GitHub, actions: Actions, worker: str) -> Row | None:
@@ -220,13 +233,16 @@ def watch(
     engine: Engine, github: GitHub, cfg: Actions, api: GitHubActions
 ) -> tuple[float, dict[int, str]]:
     """One background cycle. Returns the next delay and any repository failures."""
+    known = dict(api.failures)
     try:
         resync(engine, github)
-        failures = poll(engine, github, cfg, api)
+        failures = poll(engine, github, cfg, api, 2 * len(github.projects))
     except SQLAlchemyError:
         return 15, {}
     for project, code in failures.items():
+        if known.get(project) == code:
+            continue
         logger.warning("Repository %s: %s", project, code)
     if "rate_limited" in failures.values():
         return 120, failures
-    return max(10, 2 * len(github.projects)), failures
+    return 10, failures

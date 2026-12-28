@@ -27,6 +27,8 @@ class GitHubActions:
         self.signer = signer
         self.tokens: dict[int, tuple[float, str]] = {}
         self.cache: dict[str, tuple[str, Any]] = {}
+        self.polled: dict[int, float] = {}
+        self.failures: dict[int, str] = {}
 
     def token(self, p: Project) -> str:
         expires, token = self.tokens.get(p.id, (0.0, ""))
