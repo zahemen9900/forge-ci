@@ -15,7 +15,10 @@ export default defineConfig({
     reuseExistingServer: false,
   },
   projects: [
-    { name: "mocked", testMatch: ["dashboard.spec.ts", "ci.spec.ts"] },
+    {
+      name: "mocked",
+      testMatch: ["dashboard.spec.ts", "ci.spec.ts", "setup.spec.ts"],
+    },
     { name: "live", testMatch: "live-health.spec.ts", timeout: 100000 },
   ],
 });

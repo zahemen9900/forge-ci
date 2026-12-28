@@ -880,3 +880,101 @@ button:disabled {
   padding-top: 16px;
   margin-top: 22px;
 }
+main p.loading[role="status"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 132px;
+  text-align: center;
+}
+.loading svg {
+  color: var(--accent);
+}
+.log-loading svg {
+  vertical-align: -2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading svg,
+  .log-loading svg {
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+.run-new {
+  margin-left: auto;
+  padding: 7px 13px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: white;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.run-new:hover {
+  background: #a93608;
+  text-decoration: none;
+}
+.run-new + .theme {
+  margin-left: 0;
+}
+@media (max-width: 700px) {
+  .run-new {
+    padding: 9px;
+  }
+  .run-new span {
+    display: none;
+  }
+}
+.repositories {
+  margin-bottom: 20px;
+}
+.repo-list {
+  margin-top: 16px;
+}
+.repo-list label {
+  position: relative;
+  display: block;
+  color: var(--sub);
+}
+.repo-list label svg {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+}
+.repo-list label input {
+  width: 100%;
+  padding-left: 36px;
+  color: var(--ink);
+}
+.repo-list ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 420px;
+  overflow: auto;
+}
+.repo-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.repositories li {
+  padding: 11px 4px;
+}
+.repositories li + li {
+  border-top: 1px solid var(--edge);
+}
+.repositories li a:first-child {
+  color: var(--ink);
+  min-width: 0;
+}
+.repositories li > :last-child {
+  flex-shrink: 0;
+  font-size: 13px;
+}

@@ -118,7 +118,12 @@ def tidy(engine: Engine, cfg: GitHub, api: GitHubActions) -> None:
             db,
             "SELECT * FROM runners WHERE ended IS NOT NULL AND cleaned=0 AND github_id IS NOT NULL",
         )
-        db.execute(text("DELETE FROM actions_jobs WHERE seen<:old"), dict(old=now - KEEP))
+        # The last job stays, so a quiet repository is still known to have used CI.
+        db.execute(
+            text("""DELETE FROM actions_jobs WHERE seen<:old AND id NOT IN
+            (SELECT max(id) FROM actions_jobs WHERE status='completed' GROUP BY project)"""),
+            dict(old=now - KEEP),
+        )
         db.execute(text("DELETE FROM runners WHERE ended<:old"), dict(old=now - KEEP))
     for r in idle:
         if (p := projects.get(r["project"])) and not api.busy(p, r["github_id"]):

@@ -5,6 +5,7 @@ import { OverviewPage } from "../features/overview/OverviewPage";
 import { PullRequestsPage } from "../features/pulls/PullRequestsPage";
 import { RunsPage } from "../features/runs/RunsPage";
 import { WorkersPage } from "../features/workers/WorkersPage";
+import { NewProjectPage } from "../features/setup/NewProjectPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 export function App() {
   return (
@@ -15,6 +16,7 @@ export function App() {
           <Route path="pulls" element={<PullRequestsPage />} />
           <Route path="runs" element={<RunsPage />} />
           <Route path="workers" element={<WorkersPage />} />
+          <Route path="new" element={<NewProjectPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<h1>Page not found</h1>} />
         </Route>

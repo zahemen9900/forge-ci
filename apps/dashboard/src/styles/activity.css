@@ -760,3 +760,6 @@ body:has(dialog[open]) {
     display: none;
   }
 }
+.ci .log-link + .log-link {
+  margin-top: 8px;
+}

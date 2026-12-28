@@ -72,6 +72,7 @@ test("private projects, role changes, exact identity and logout", async ({
         {
           id: 11,
           name: "acme/one",
+          has_runs: true,
           role: "maintainer",
           active: true,
           sync_status: "done",
@@ -79,6 +80,7 @@ test("private projects, role changes, exact identity and logout", async ({
         {
           id: 12,
           name: "acme/two",
+          has_runs: true,
           role: "viewer",
           active: true,
           sync_status: "done",
@@ -277,7 +279,9 @@ test("Summit chart inspects timed jobs, preserves repository and respects saved 
   await bar.focus();
   await bar.press("Enter");
   const modal = page.getByRole("dialog");
-  await expect(modal.getByRole("link")).toHaveAttribute("href", jobs[1].url);
+  await expect(
+    modal.getByRole("link", { name: "View logs on GitHub" }),
+  ).toHaveAttribute("href", jobs[1].url);
   await expect(modal.getByText("5s", { exact: true })).toBeVisible();
   const output = modal.getByLabel("Job log output");
   await expect(output).toContainText("<em>Failure</em>");

@@ -175,6 +175,30 @@ def test_repositories_with_jobs_are_listed_first(forge):
         assert listed() == [11, 12]
 
 
+def test_projects_say_whether_ci_has_run(forge):
+    """The repository menu shows only these. Old history is removed, but not this fact."""
+    login(forge)
+
+    def used():
+        listed = {p["id"]: p["has_runs"] for p in forge.get("/api/v1/projects").json()}
+        assert forge.get(PROJECT).json()["has_runs"] is listed[11]
+        return listed[11]
+
+    assert used() is False
+    forge.fake.add(1)
+    forge.fake.add(2)
+    poll(forge)
+    assert used() is True
+    for number in (1, 2):
+        forge.fake.jobs[number].update(status="completed", conclusion="success")
+    poll(forge)
+    with forge.app.state.engine.begin() as db:
+        db.execute(text("UPDATE actions_jobs SET seen=seen-:s"), dict(s=state.KEEP + 60))
+    poll(forge)
+    assert used() is True
+    assert [j["id"] for j in forge.get(PROJECT + "/actions").json()["jobs"]] == [2]
+
+
 def test_one_job_from_queue_to_result(forge):
     forge.fake.add(2)
     forge.fake.add(1)

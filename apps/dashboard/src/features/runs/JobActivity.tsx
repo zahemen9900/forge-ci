@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Check,
   Clock3,
@@ -133,10 +134,12 @@ export function Inspector({
   job,
   now,
   scope,
+  linked = false,
 }: {
   job: ActionsJob;
   now: number;
   scope?: Scope;
+  linked?: boolean;
 }) {
   const [message, setMessage] = useState("");
   const time = elapsed(job, now);
@@ -208,6 +211,14 @@ export function Inspector({
           not have.
         </p>
       )}
+      {linked && scope && (
+        <Link
+          className="log-link"
+          to={"/runs?project=" + scope.project.id + "&job=" + job.id}
+        >
+          View in runs <ChevronRight size={16} />
+        </Link>
+      )}
       <a className="log-link" href={job.url} target="_blank" rel="noreferrer">
         View logs on GitHub <ExternalLink size={16} />
       </a>
@@ -250,7 +261,7 @@ export function JobDialog({
           <X size={17} />
         </button>
       </div>
-      <Inspector scope={scope} job={job} now={now} />
+      <Inspector scope={scope} job={job} now={now} linked />
     </dialog>
   );
 }
