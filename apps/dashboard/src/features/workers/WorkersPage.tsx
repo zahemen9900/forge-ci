@@ -1,4 +1,5 @@
-import { Cpu, HardDrive } from "lucide-react";
+import { useState } from "react";
+import { Cpu, HardDrive, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import { EmptyState } from "../../components/EmptyState";
 import { Badge, ProjectPage } from "../../components/ProjectPage";
@@ -12,6 +13,7 @@ import {
   type Scope,
   type Worker,
 } from "../../api/ci";
+import { AddWorker, RemoveWorker } from "./WorkerDialogs";
 
 const modes = { pause: "paused", drain: "draining", resume: "active" };
 const empty = (
@@ -33,6 +35,9 @@ function Workers(scope: Scope) {
   );
   const runs = useRuns(scope);
   const action = useAction(scope);
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState("");
+  const admin = scope.project.role === "administrator";
   const jobs = runs.isError
     ? undefined
     : runs.data
@@ -80,6 +85,31 @@ function Workers(scope: Scope) {
           ))
         )}
       </section>
+      <div className="spread workers-title">
+        <div>
+          <h2>Servers</h2>
+          <p>Each one runs one job at a time, for all your repositories.</p>
+        </div>
+        {admin && workers.isSuccess && (
+          <button className="primary" onClick={() => setAdding(true)}>
+            <Plus size={16} />
+            Add worker
+          </button>
+        )}
+      </div>
+      {adding && (
+        <AddWorker
+          workers={workers.data ?? []}
+          close={() => setAdding(false)}
+        />
+      )}
+      {removing && (
+        <RemoveWorker
+          worker={removing}
+          present={workers.data?.some((w) => w.id === removing) ?? true}
+          close={() => setRemoving("")}
+        />
+      )}
       {runs.isError && <p role="alert">Unable to load current jobs.</p>}
       {action.isError && (
         <p role="alert">
@@ -97,6 +127,8 @@ function Workers(scope: Scope) {
           const current = jobs?.filter(({ job }) =>
             job.attempts.some((a) => a.worker === w.id && !terminal(a.status)),
           );
+          // Added, but its installation has not finished.
+          const joining = Boolean(w.remote && !w.last_seen);
           return (
             <section className="worker" key={w.id}>
               <div className="row">
@@ -104,9 +136,13 @@ function Workers(scope: Scope) {
                   <Cpu />
                   {w.id}
                 </h2>
-                <Badge status={w.online ? "online" : "offline"} />
+                <Badge
+                  status={
+                    w.online ? "online" : joining ? "setting_up" : "offline"
+                  }
+                />
                 <Badge status={w.mode} />
-                {scope.project.role === "administrator" && (
+                {admin && (
                   <div className="actions">
                     {Object.entries(modes)
                       .filter(([, mode]) => w.mode !== mode)
@@ -128,17 +164,22 @@ function Workers(scope: Scope) {
                           {name[0].toUpperCase() + name.slice(1)}
                         </button>
                       ))}
+                    {w.remote && (
+                      <button onClick={() => setRemoving(w.id)}>Remove</button>
+                    )}
                   </div>
                 )}
               </div>
               <div className="worker-info">
                 <div>
                   <small>Readiness</small>
-                  {!w.online
-                    ? "Offline"
-                    : w.ready
-                      ? "Ready"
-                      : w.reason?.replaceAll("_", " ") || "Not ready"}
+                  {joining
+                    ? "Waiting for the installation"
+                    : !w.online
+                      ? "Offline"
+                      : w.ready
+                        ? "Ready"
+                        : w.reason?.replaceAll("_", " ") || "Not ready"}
                 </div>
                 <div>
                   <small>Capabilities</small>
@@ -146,7 +187,7 @@ function Workers(scope: Scope) {
                 </div>
                 <div>
                   <small>Free disk</small>
-                  {bytes(w.free_mb * 1024 ** 2)}
+                  {w.last_seen ? bytes(w.free_mb * 1024 ** 2) : "Not received"}
                 </div>
                 <div>
                   <small>Last heartbeat</small>

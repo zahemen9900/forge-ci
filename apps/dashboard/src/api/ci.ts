@@ -47,6 +47,8 @@ export type Worker = {
   online: boolean;
   capabilities: string[];
   free_mb: number;
+  /** On another server, added with `forge workers add`. */
+  remote?: boolean;
 };
 
 export type ActionsJob = {
