@@ -280,6 +280,7 @@ def test_nothing_unexpected_reaches_the_ssh_settings(etc, bad):
         ("Error: remote port forwarding failed for listen port 8420", "AllowTcpForwarding"),
         ("Host key verification failed.", "--address"),
         ("ssh: connect to host x port 22: Connection timed out", "could not reach"),
+        ("", "did not answer"),
     ],
 )
 def test_a_failed_connection_is_explained_and_keeps_the_old_one(etc, message, hint):

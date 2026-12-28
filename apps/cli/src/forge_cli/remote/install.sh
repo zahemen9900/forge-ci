@@ -659,6 +659,8 @@ CONF
     problem=""
   else
     problem=$(tail -n 1 "$conf.log")
+    # A server that never answers leaves no message.
+    problem=${problem:-It did not answer.}
   fi
   rm -rf -- "${work:?}"
   rm -f -- "$conf.log"
