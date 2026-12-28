@@ -16,7 +16,7 @@ Everything that must keep working while your computer sleeps runs on the VPS.
 2. The worker polls the API and reports whether the host has room. If it does and a job waits, the API asks GitHub for a just-in-time runner configuration. It works for one job and is never stored.
 3. The worker starts a container and reads its real limits back from the kernel. Only then does it pass in the configuration, through stdin.
 4. GitHub's own runner takes one job and exits. The worker deletes the container and reports the result.
-5. GitHub keeps the logs. The dashboard links to them.
+5. GitHub keeps the logs. The inspector requests steps and job or step output for the selected repository and job. The API checks session access, repository visibility, run ID and commit before following a short-lived download link without forwarding credentials. The preview is redacted on a best-effort basis, limited to the first 512 KiB and never written to SQLite. Do not print secrets in workflows.
 
 A runner that gets no job in two minutes is stopped. After a crash, the worker removes containers left on its own Docker daemon, and the API deletes the unused runner from GitHub.
 

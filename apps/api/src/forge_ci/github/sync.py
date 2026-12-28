@@ -143,7 +143,9 @@ def process_one(
     failure = None
     if project:
         try:
-            pulls = snapshot(http, project, signer() if signer else app_jwt(cfg))
+            pulls = snapshot(
+                http, project, signer() if signer else app_jwt(cfg.signing_app(project))
+            )
         except SyncFailure as exc:
             failure = exc
         except (

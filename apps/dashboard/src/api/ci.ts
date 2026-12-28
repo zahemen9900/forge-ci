@@ -50,6 +50,8 @@ export type Worker = {
 };
 
 export type ActionsJob = {
+  run_id?: number;
+  event?: string;
   id: number;
   workflow: string;
   name: string;
@@ -75,7 +77,9 @@ const results: Record<string, string> = {
   failure: "failed",
   cancelled: "canceled",
 };
-export function jobStatus(job: ActionsJob) {
+export function jobStatus(
+  job: Pick<ActionsJob, "status" | "conclusion" | "runnable">,
+) {
   if (job.status === "in_progress") return "running";
   if (job.status !== "completed") return job.runnable ? "queued" : "blocked";
   return results[job.conclusion ?? ""] ?? job.conclusion ?? "canceled";
@@ -109,9 +113,10 @@ export function useRead<T>(
   scope: Scope,
   path: string,
   interval: number | false = 5000,
+  revision?: string,
 ) {
   return useQuery({
-    queryKey: [...prefix(scope), path],
+    queryKey: [...prefix(scope), path, ...(revision ? [revision] : [])],
     queryFn: () => api<T>(path),
     gcTime: 0,
     retry: false,

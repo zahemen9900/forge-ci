@@ -15,6 +15,7 @@ import {
   stamp,
   type ActionsJob,
   type ActionsView,
+  type Scope,
 } from "../../api/ci";
 
 const failures: Record<string, string> = {
@@ -26,11 +27,13 @@ const failures: Record<string, string> = {
   provider_error: "GitHub could not be reached. Forge CI will keep retrying.",
 };
 export function ActionsJobs({
+  scope,
   data,
   overview = false,
   split = false,
 }: {
   data: ActionsView;
+  scope?: Scope;
   overview?: boolean;
   split?: boolean;
 }) {
@@ -226,12 +229,18 @@ export function ActionsJobs({
                 })}
               </div>
               {split && selected && (
-                <Inspector key={selected.id} job={selected} now={now} />
+                <Inspector
+                  scope={scope}
+                  key={selected.id}
+                  job={selected}
+                  now={now}
+                />
               )}
             </div>
           )}
           {!split && selected && (
             <JobDialog
+              scope={scope}
               key={selected.id}
               job={selected}
               now={now}

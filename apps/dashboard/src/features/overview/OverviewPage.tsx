@@ -83,7 +83,7 @@ function Live(scope: Scope) {
       ) : actions.isPending ? (
         <p role="status">Loading activity…</p>
       ) : actions.data.enabled ? (
-        <ActionsJobs data={actions.data} overview />
+        <ActionsJobs scope={scope} data={actions.data} overview />
       ) : (
         <Link className="summit" to={"/runs?project=" + id}>
           <Terrain />

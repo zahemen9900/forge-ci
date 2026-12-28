@@ -294,3 +294,41 @@ def test_installer_never_upgrades_a_running_docker():
     assert not any(re.search(pattern, line) for line in allowed)
     # The check has to run before the real installation.
     assert script.index('<<<"$changes"') < script.index('  apt-get install "${safe[@]}" "${missing')
+
+
+def test_connecting_organization_preserves_personal_repos(tmp_path, monkeypatch):
+    personal = app(None) | {"admin": {"id": 7, "login": "sam"}, "account": "sam"}
+    org = personal | {
+        "account": "team",
+        "id": 8,
+        "pem": "ORG",
+        "html_url": "https://github.com/apps/team-ci",
+    }
+    admin.configure(personal, tmp_path)
+    monkeypatch.setattr(admin, "app_jwt", lambda cfg: str(cfg.app_id))
+
+    def remote(req):
+        number = int(req.headers["authorization"].split()[1])
+        if req.url.path == "/app/installations":
+            return httpx.Response(200, json=[{"id": number * 10}])
+        if req.url.path.endswith("/access_tokens"):
+            assert req.url.path == f"/app/installations/{number * 10}/access_tokens"
+            return httpx.Response(201, json={"token": str(number)})
+        name = "sam/api" if number == 5 else "team/web"
+        return httpx.Response(
+            200, json={"repositories": [dict(id=number, private=True, full_name=name)]}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(remote)) as http:
+        admin.repositories(http, tmp_path)
+        admin.configure(org, tmp_path)
+        assert admin.load(tmp_path)["projects"][0]["name"] == "sam/api"
+        assert [r["name"] for r in admin.repositories(http, tmp_path)] == ["sam/api", "team/web"]
+    cfg = GitHub.model_validate(admin.load(tmp_path))
+    assert cfg.app_id == 5
+    assert [cfg.signing_app(p).private_key.read_text() for p in cfg.projects] == ["PRIVATE", "ORG"]
+    before = admin.load(tmp_path)
+    for invalid in [org, org | {"id": 9, "admin": {"id": 42, "login": "other"}}]:
+        with pytest.raises(ValueError):
+            admin.configure(invalid, tmp_path)
+    assert admin.load(tmp_path) == before

@@ -4,15 +4,19 @@ import hashlib
 import hmac
 import time
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from forge_contracts.jobs import Registration, RunnerGrant, RunnerPoll, RunnerResult
 from sqlalchemy import Connection, text
 
 from forge_ci.github.auth import access, config
+from forge_ci.github.inbox import label, positive
+from forge_ci.scheduler.evidence import redact
 from forge_ci.scheduler.state import Row, one, rows, transaction
 
 from . import state
 from .config import Actions, ActionsWorker
+from .provider import GitHubActions, when
 
 router = APIRouter()
 PREFIX = "/internal/v1/runners"
@@ -124,3 +128,57 @@ def jobs(request: Request, project_id: int) -> Row:
         failure=request.app.state.actions_failures.get(p.id),
         jobs=found,
     )
+
+
+@router.get("/api/v1/projects/{project_id}/actions/{job_id}")
+def detail(request: Request, project_id: int, job_id: int, step: int | None = None) -> Row:
+    """The browser selects a mirrored job, never a URL or an installation."""
+    with request.app.state.engine.connect() as db:
+        who, p = access(request, db, project_id)
+        if who.scope:
+            raise HTTPException(403)
+        if not 0 < job_id < 2**63:
+            raise HTTPException(404)
+        saved = one(
+            db, "SELECT run_id,sha FROM actions_jobs WHERE project=:p AND id=:j", p=p.id, j=job_id
+        )
+    api: GitHubActions | None = request.app.state.actions_api
+    if not api:
+        raise HTTPException(503)
+    try:
+        if not api.private(p):
+            raise HTTPException(403)
+        raw = api.get(p, f"/actions/jobs/{job_id}")
+        if (raw["id"], raw["run_id"], raw["head_sha"]) != (job_id, saved["run_id"], saved["sha"]):
+            raise HTTPException(409)
+        steps = [
+            dict(
+                number=positive(item["number"]),
+                name=label(item["name"]),
+                status=label(item["status"]),
+                conclusion=item.get("conclusion"),
+                started=when(item.get("started_at")),
+                completed=when(item.get("completed_at")),
+            )
+            for item in raw.get("steps", [])
+        ]
+        if step is not None and not any(s["number"] == step for s in steps):
+            raise HTTPException(404)
+        result: Row = dict(
+            steps=steps,
+            runner=raw.get("runner_name"),
+            labels=raw.get("labels", []),
+            log_state="pending",
+            logs="",
+            truncated=False,
+        )
+    except state.FAILURES:
+        raise HTTPException(502) from None
+    if raw["status"] in ("in_progress", "completed"):
+        try:
+            logs, truncated = api.logs(p, job_id, step)
+            result.update(log_state="available", logs=redact(logs), truncated=truncated)
+        except (*state.FAILURES, httpx.InvalidURL):
+            if raw["status"] == "completed":
+                result["log_state"] = "unavailable"
+    return result

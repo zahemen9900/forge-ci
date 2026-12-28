@@ -154,7 +154,11 @@ def ingest(
         if action not in ACTIONS[event]:
             return Response(status_code=204)
         installation = positive(data["installation"]["id"])
-        projects = [p for p in cfg.projects if p.installation == installation]
+        projects = [
+            p
+            for p in cfg.projects
+            if p.installation == installation and p.app_id in (None, cfg.app_id)
+        ]
         if event != "installation":
             repos = (
                 data["repositories_" + action]

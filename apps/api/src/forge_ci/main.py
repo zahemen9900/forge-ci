@@ -33,7 +33,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         # Separate clients keep the poller and worker requests independent.
         with httpx.Client(timeout=15, trust_env=False) as http:
-            api = GitHubActions(http, lambda: app_jwt(github))
+            api = GitHubActions(http, lambda p: app_jwt(github.signing_app(p)))
             while True:
                 delay, failures = await asyncio.to_thread(watch, engine, github, actions, api)
                 app.state.actions_failures = failures
@@ -47,7 +47,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if github and github.private_key:
             tasks.append(asyncio.create_task(consume(engine, settings)))
             if settings.actions:
-                app.state.actions_api = GitHubActions(client, lambda: app_jwt(github))
+                app.state.actions_api = GitHubActions(
+                    client, lambda p: app_jwt(github.signing_app(p))
+                )
                 tasks.append(asyncio.create_task(poll_actions(app)))
         try:
             yield
