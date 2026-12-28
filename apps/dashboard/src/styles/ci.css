@@ -44,8 +44,7 @@
   border-color: var(--primary);
 }
 .row,
-.actions,
-.ci .storage {
+.actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -224,13 +223,28 @@
 .ci svg {
   flex-shrink: 0;
 }
-.ci .storage {
-  justify-content: space-between;
-  padding-right: 8%;
+.storage dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 48px;
+  margin-top: 16px;
+}
+.storage dt,
+.storage .note,
+.storage > p {
+  color: var(--sub);
+  font-size: 13px;
+}
+.storage dd:not(.note) {
+  font-size: 17px;
   font-weight: 600;
 }
-.storage small {
-  text-transform: capitalize;
+.storage .waiting {
+  color: var(--sub);
+  font-weight: 400;
+}
+.storage > p:last-child {
+  margin-top: 14px;
 }
 .worker-info {
   display: grid;
@@ -361,7 +375,6 @@
   .worker-dialog .fields {
     grid-template-columns: minmax(0, 1fr);
   }
-  .ci .storage h2,
   .actions {
     width: 100%;
   }

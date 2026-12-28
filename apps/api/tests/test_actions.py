@@ -645,3 +645,88 @@ def test_a_repository_that_changed_owner_gets_no_runner(forge):
         db.execute(text("UPDATE runners SET ended=ended-5"))
     poll(forge)
     assert grant(forge)
+
+
+def storage(api, project=11):
+    response = api.get("/api/v1/storage", params=dict(project_id=project))
+    assert response.is_success
+    return response.json()
+
+
+def test_storage_shows_what_workers_measured(forge):
+    """Actions jobs keep nothing in the native evidence tables, so this was always 0 B."""
+    login(forge)
+    grant(forge)
+    # A worker that has not measured, or an older one that cannot, is not the same as zero.
+    assert storage(forge) == dict(logs=0, artifacts=0, cache=None, unmeasured=1, network=None)
+    # Project 99 is not configured.
+    caches = [dict(project=11, size=5 << 30), dict(project=99, size=7)]
+    assert post(forge, "/usage", dict(caches=caches)).json() == {"ok": True}
+    assert storage(forge)["cache"] == 5 << 30 and storage(forge)["unmeasured"] == 0
+    with forge.app.state.engine.connect() as db:
+        assert db.scalar(text("SELECT count(*) FROM cache_usage")) == 1
+    # A report without sizes changes nothing. One without this repository means it was evicted.
+    assert post(forge, "/usage", {}).is_success
+    assert storage(forge)["cache"] == 5 << 30
+    assert post(forge, "/usage", dict(caches=[])).is_success
+    assert storage(forge)["cache"] == 0
+
+
+def test_storage_survives_an_api_restart(forge):
+    post(forge, "/poll", READY)
+    post(forge, "/usage", dict(caches=[dict(project=11, size=4096)]))
+    with TestClient(
+        create_app(forge.app.state.settings), base_url="https://ci.example.test"
+    ) as api:
+        login(api)
+        assert storage(api)["cache"] == 4096
+
+
+def test_storage_adds_up_every_configured_worker(forge):
+    token2 = "fixture-runner-" + "y" * 40
+    actions = forge.app.state.settings.actions
+    second = dict(id="vps-2", token_digest=hashlib.sha256(token2.encode()).hexdigest())
+    both = Actions(workers=[*(w.model_dump() for w in actions.workers), second])
+    forge.app.state.settings.actions = both
+    login(forge)
+    for token in (TOKEN, token2):
+        post(forge, "/poll", READY, token)
+    post(forge, "/usage", dict(caches=[dict(project=11, size=100)]))
+    assert (storage(forge)["cache"], storage(forge)["unmeasured"]) == (100, 1)
+    post(forge, "/usage", dict(caches=[dict(project=11, size=20)]), token2)
+    assert (storage(forge)["cache"], storage(forge)["unmeasured"]) == (120, 0)
+    # A removed worker no longer counts.
+    forge.app.state.settings.actions = actions
+    assert storage(forge)["cache"] == 100
+
+
+def test_network_use_is_kept_for_thirty_days(forge):
+    login(forge)
+    forge.fake.add(1)
+    poll(forge)
+    rid = grant(forge)["id"]
+    post(forge, f"/{rid}/finish", {"status": "succeeded"})
+    used = dict(runners=[dict(id=rid, received=3000, sent=200)])
+    # A report can arrive after the job, and more than once.
+    assert post(forge, "/usage", used).is_success and post(forge, "/usage", used).is_success
+    network = storage(forge)["network"]
+    assert (network["received"], network["sent"]) == (3000, 200)
+    assert abs(network["since"] - time.time()) < 60
+    shift(forge, state.KEEP + 60)
+    assert storage(forge)["network"] is None
+
+
+def test_a_worker_cannot_report_nonsense_or_for_another_worker(forge):
+    login(forge)
+    forge.fake.add(1)
+    poll(forge)
+    rid = grant(forge)["id"]
+    with forge.app.state.engine.begin() as db:
+        db.execute(text("UPDATE runners SET worker='other'"))
+    assert post(forge, "/usage", dict(runners=[dict(id=rid, received=1, sent=1)])).is_success
+    assert storage(forge)["network"] is None
+    for size in (-1, 1 << 48, "x", None):
+        assert post(forge, "/usage", dict(caches=[dict(project=11, size=size)])).status_code == 422
+        entry = dict(id=rid, received=size, sent=0)
+        assert post(forge, "/usage", dict(runners=[entry])).status_code == 422
+    assert post(forge, "/usage", {}, token="x" * 40).status_code == 401

@@ -13,7 +13,16 @@ it("shows real worker and job state after sign-in", async () => {
       "/workers?project_id=5",
       [{ id: "vps", online: true, ready: false, reason: "pressure" }],
     ],
-    ["/storage?project_id=5", { logs: 1024, artifacts: 0, cache: 0 }],
+    [
+      "/storage?project_id=5",
+      {
+        logs: 1024,
+        artifacts: 0,
+        cache: 2048,
+        unmeasured: 0,
+        network: { received: 5000, sent: 5000, since: 1 },
+      },
+    ],
   ];
   vi.stubGlobal("fetch", async (url: string) =>
     Response.json(replies.find(([path]) => url.endsWith(path))?.[1] ?? {}),
@@ -27,6 +36,8 @@ it("shows real worker and job state after sign-in", async () => {
   );
   expect(await screen.findByText("vps: pressure")).toBeVisible();
   expect(await screen.findByText("runs-on: [forge]")).toBeVisible();
+  // Network use is not storage.
+  expect(await screen.findByText("3 KiB used")).toBeVisible();
   expect(screen.queryByText(/Awaiting data|No workers/)).toBeNull();
 });
 

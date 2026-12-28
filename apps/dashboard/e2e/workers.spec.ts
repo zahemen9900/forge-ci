@@ -32,7 +32,8 @@ async function fixture(page: Page, role = "administrator") {
       return json([
         { id: 11, name: "acme/app", active: true, has_runs: true, role },
       ]);
-    if (path === "storage") return json({ logs: 0, artifacts: 0, cache: 0 });
+    if (path === "storage")
+      return json({ logs: 0, artifacts: 0, cache: null, unmeasured: 1 });
     if (path === "workers")
       return json([
         {

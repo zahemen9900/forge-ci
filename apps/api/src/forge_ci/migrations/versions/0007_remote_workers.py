@@ -3,7 +3,7 @@
 from alembic import op
 
 revision = "0007_remote_workers"
-down_revision = "0005_worker_concurrency"
+down_revision = "0006_usage"
 
 
 def upgrade() -> None:

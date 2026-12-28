@@ -10,6 +10,7 @@ from typing import Protocol
 import httpx
 from forge_contracts.jobs import RunnerPoll
 
+from .usage import Usage
 from .worker import PREFIX, Canceled, Check, Expired, Lease, Lines, Lost, Write
 
 # Must stay shorter than the API's LEASE for runners.
@@ -33,6 +34,8 @@ def tell(reason: str) -> None:
 
 
 class Host(Protocol):
+    usage: Usage
+
     def ready(self) -> tuple[str, int]: ...
     def github(self, name: str, project: int, config: str, write: Write, check: Check) -> int: ...
     def cleanup(self) -> None: ...
@@ -55,6 +58,10 @@ class Runner:
         # Before the job, which can take hours.
         tell(reason)
         if grant is None:
+            # Idle, so nothing competes for the disk. Docker is not checked in other states.
+            if reason in ("ready", "pressure"):
+                self.host.usage.measure()
+            self.host.usage.report(self.client)
             return False
         lease = Lease(self.client, "runners/" + grant.id, grant.timeout, GRACE)
         status = "infrastructure_error"
@@ -107,4 +114,5 @@ class Runner:
             lease.post("finish", status=status)
         except Lost:
             pass
+        self.host.usage.report(self.client)
         return True

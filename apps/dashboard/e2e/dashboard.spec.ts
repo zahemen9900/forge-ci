@@ -148,10 +148,14 @@ test("private projects, role changes, exact identity and logout", async ({
   });
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect.poll(() => refreshed).toBeTruthy();
-  await page.getByLabel("Repository").selectOption("12");
+  const menu = page.getByRole("combobox", { name: "Repository" });
+  await menu.click();
+  await page.getByRole("option", { name: "acme/two" }).click();
   await expect(page.getByText("No pull requests yet")).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(0);
-  await page.getByLabel("Repository").selectOption("11");
+  await menu.press("ArrowDown");
+  await menu.press("ArrowUp");
+  await menu.press("Enter");
   await expect(page.getByText("Improve retrieval tests")).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(
@@ -264,7 +268,13 @@ test("Summit chart inspects timed jobs, preserves repository and respects saved 
         log_state: "available",
         truncated: false,
       },
-      storage: { cache: 10, logs: 0, artifacts: 0 },
+      storage: {
+        cache: 3 * 2 ** 30,
+        logs: 0,
+        artifacts: 0,
+        unmeasured: 0,
+        network: { received: 9e9, sent: 2e8, since: 1700000000 },
+      },
     };
     return route.fulfill({ json: data[path] ?? [] });
   });

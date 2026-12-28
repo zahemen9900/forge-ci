@@ -19,6 +19,8 @@ from forge_contracts.jobs import Job, Log, Upload
 from sqlalchemy import Connection, text
 from starlette.concurrency import run_in_threadpool
 
+from forge_ci.actions import remote
+from forge_ci.actions.state import KEEP
 from forge_ci.github.auth import access
 
 from .api import authorized
@@ -334,9 +336,26 @@ def storage(request: Request, project_id: int) -> Row:
                 p=project_id,
             )
         }
-        cache = one(
+        cfg = request.app.state.settings.actions
+        ids = {w.id for w in cfg.workers} | remote.names(db) if cfg else set()
+        measured = {
+            r["id"]
+            for r in rows(db, "SELECT id FROM workers WHERE project=0 AND measured IS NOT NULL")
+        } & ids
+        caches = rows(db, "SELECT worker,size FROM cache_usage WHERE project=:p", p=project_id)
+        # Runners are deleted after the same time, so this is a sliding window.
+        network = one(
             db,
-            "SELECT coalesce(sum(size),0) n FROM cache_entries WHERE project=:p",
+            """SELECT sum(received) received,sum(sent) sent,min(started) since FROM runners
+            WHERE project=:p AND sent IS NOT NULL AND started>=:old""",
             p=project_id,
-        )["n"]
-    return dict(logs=used.get("log", 0), artifacts=used.get("artifact", 0), cache=cache)
+            old=int(time.time()) - KEEP,
+        )
+    return dict(
+        logs=used.get("log", 0),
+        artifacts=used.get("artifact", 0),
+        # Null until a worker has measured, so the dashboard does not claim zero.
+        cache=sum(c["size"] for c in caches if c["worker"] in measured) if measured else None,
+        unmeasured=len(ids - measured),
+        network=network if network["since"] is not None else None,
+    )

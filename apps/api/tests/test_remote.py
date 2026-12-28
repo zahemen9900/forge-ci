@@ -9,7 +9,7 @@ from forge_ci import admin
 from forge_ci.actions import remote
 from pydantic import ValidationError
 from sqlalchemy import text
-from test_actions import READY, poll, post
+from test_actions import READY, TOKEN, poll, post
 from test_actions import forge as forge
 from test_github import client as client
 from test_github import login
@@ -65,6 +65,31 @@ def test_a_removed_worker_loses_access_and_its_job_ends(forge):
     login(forge)
     assert "vps-2" not in listed(forge)
     assert not remote.remove(engine, "vps-2")
+
+
+def test_storage_adds_up_every_worker_until_one_is_removed(forge):
+    engine = forge.app.state.engine
+
+    def report(token, size):
+        assert post(forge, "/poll", READY, token=token).is_success
+        body = {"caches": [{"project": 11, "size": size}]}
+        assert post(forge, "/usage", body, token=token).is_success
+
+    def stored():
+        found = forge.get("/api/v1/storage?project_id=11").json()
+        return found["cache"], found["unmeasured"]
+
+    login(forge)
+    remote.add(engine, worker())
+    report(TOKEN, 100)
+    assert stored() == (100, 1)
+    report(SECOND, 20)
+    assert stored() == (120, 0)
+    assert remote.remove(engine, "vps-2")
+    assert stored() == (100, 0)
+    # A new server with the old name starts without the old figures.
+    remote.add(engine, worker())
+    assert stored() == (100, 1)
 
 
 def test_adding_a_worker_again_replaces_its_token_and_keeps_its_mode(forge):

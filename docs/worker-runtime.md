@@ -31,6 +31,8 @@ An Actions job runs GitHub's runner as UID 1001. It has internet access and a ca
 
 The volume keeps downloads and incremental caches for npm, pnpm, Yarn, Corepack, Node V8 compile cache (`NODE_COMPILE_CACHE`), pip, uv, Go (`GOMODCACHE` and `GOCACHE`), Cargo, Gradle, Maven, Playwright, Turborepo, Ruff, Mypy, ccache, sccache and pre-commit. Node 22 LTS, Node 24 LTS, Corepack and uv are pre-installed in the runner image's own `/opt/hostedtoolcache` and `/usr/local/bin`, so `actions/setup-node` resolves locally while keeping every job's installed packages isolated. `/tmp` is mounted as an in-memory `tmpfs` (bounded by the container's cgroup memory limit), and each job's ephemeral `_work` directory lives on the cache filesystem so `pnpm` and `uv` can hardlink packages instead of copying them. Workflows that run `mvn install` also leave their own packages there. Other tools can use a folder under `/cache`. A job that sets its own cache location uses that instead.
 
+The worker reports the size of each volume and the network use of each job to the API. See [Storage](architecture.md#storage). If measuring fails, the worker writes `Cache size unknown` to its log, tries again after ten minutes and keeps taking jobs.
+
 A native job runs as UID 65532 with a read-only root, no capabilities and no network. Its image must be pinned by digest and provide `/bin/sleep`, `/bin/sh`, GNU `/bin/tar` and `/usr/bin/python3`.
 
 ## Native job lifecycle and evidence

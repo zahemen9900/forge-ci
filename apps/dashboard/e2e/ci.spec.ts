@@ -238,7 +238,13 @@ async function fixture(page: Page) {
         },
       ]);
     if (path === "storage")
-      return json({ artifacts: 8192, logs: 4096, cache: 0 });
+      return json({
+        artifacts: 8192,
+        logs: 4096,
+        cache: null,
+        unmeasured: 2,
+        network: null,
+      });
     return route.fulfill({ status: 404 });
   });
   return { requests, cursors };
@@ -331,7 +337,8 @@ test("run lifecycle, stream resume, paginated history, worker controls and proje
     "runs/run-1/cancel",
     "runs/run-1/retry",
   ]);
-  await page.getByLabel("Repository").selectOption("12");
+  await page.getByRole("combobox", { name: "Repository" }).click();
+  await page.getByRole("option").nth(1).click();
   await expect(page.getByText("No runs yet")).toBeVisible();
   await expect(button("New run")).toHaveCount(0);
   await expect(page.getByText(sha)).toHaveCount(0);
