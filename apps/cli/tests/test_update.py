@@ -70,7 +70,11 @@ def test_the_main_vps_goes_first_and_every_limit_stays(fleet, monkeypatch, capsy
     forge(monkeypatch, "--yes")
     # Without sizes, the installer keeps the limits in use.
     assert fleet.sent == [("me@main", []), ("me@extra", ["--role=worker"])]
-    assert f"0.1.0 -> {NEW}" in capsys.readouterr().out.replace("→", "->")
+    out = capsys.readouterr().out.replace("→", "->")
+    # The login tells servers apart, and the name is what forge workers uses.
+    assert f"me@main (main)  0.1.0 -> {NEW}" in out
+    assert f"me@extra (vps-2)  0.1.0 -> {NEW}" in out
+    assert "Main VPS" not in out
 
 
 def test_a_server_that_is_up_to_date_keeps_its_jobs(fleet, monkeypatch, capsys):
@@ -104,7 +108,7 @@ def test_nothing_is_sent_without_a_yes(fleet, monkeypatch):
 
 def test_a_lost_worker_does_not_hold_up_the_others(fleet, monkeypatch):
     fleet.versions["me@extra"] = None
-    with pytest.raises(SystemExit, match="Not updated: vps-2"):
+    with pytest.raises(SystemExit, match=r"Not updated: me@extra \(vps-2\)"):
         forge(monkeypatch, "--yes")
     assert fleet.sent == [("me@main", [])]
 
@@ -128,7 +132,7 @@ def third(fleet):
 
 def test_a_failed_worker_does_not_hold_up_the_others(third, monkeypatch, capsys):
     third.failing["me@extra"] = Failure("no space left")
-    with pytest.raises(SystemExit, match="Not updated: vps-2"):
+    with pytest.raises(SystemExit, match=r"Not updated: me@extra \(vps-2\)"):
         forge(monkeypatch, "--yes")
     assert third.versions["me@third"] == NEW
     assert "no space left" in capsys.readouterr().out

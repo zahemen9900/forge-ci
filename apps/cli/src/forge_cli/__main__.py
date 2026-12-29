@@ -26,7 +26,7 @@ from typing import Any
 
 import httpx
 
-from . import host, ui, wizard, workers
+from . import dashboard, host, ui, wizard, workers
 from . import update as updates
 from .github import Setup, exchange, sign_in
 from .ssh import INSTALLED, Disconnected, Failure, Server, Stopped
@@ -35,7 +35,6 @@ INSTALL_URL = re.compile(r"https://github[.]com/apps/[A-Za-z0-9_-]+/installation
 REMOTE = files("forge_cli") / "remote"
 STAGE = ".cache/forge-ci-install"
 DASHBOARD_PORT = 8421
-MAIN = "Main VPS"
 LISTED = 20
 PLAN = """This will
   - install rootless Docker, updating an existing package only if Docker requires it
@@ -304,7 +303,8 @@ def home(args: argparse.Namespace) -> None:
     ui.banner()
     ui.good(f"Connected to {server.target}\n")
     for command, text in (
-        ("forge open", "Open the dashboard"),
+        ("forge open", "Open the dashboard. It keeps running in the background"),
+        ("forge close", "Stop the dashboard on this computer"),
         ("forge status", "Show services and recent messages"),
         ("forge github", "Connect an account or change repositories"),
         ("forge repos", "Refresh the enabled repositories"),
@@ -500,36 +500,34 @@ def free_port(wanted: int | None) -> int:
 
 
 def tunnel(args: argparse.Namespace) -> None:
+    """Open the dashboard and return. The connection stays in the background."""
     server = Server.load()
-    port = free_port(args.local_port)
+    port = dashboard.running(server)
+    ready = port is not None and args.local_port in (None, port)
+    if port is None or not ready:
+        dashboard.stop()
+        port = free_port(args.local_port)
     link = server.sudo("bash", INSTALLED, "admin", "login-link").strip()
     if not re.fullmatch(r"/api/v1/auth/local\?token=[A-Za-z0-9_-]+", link):
         raise Failure("The VPS returned an unexpected sign-in link.")
-    base = f"http://127.0.0.1:{port}"
-    forward = f"127.0.0.1:{port}:127.0.0.1:8420"
-    process = subprocess.Popen(server.ssh("-N", "-o", "ExitOnForwardFailure=yes", "-L", forward))
-    try:
-        for _ in range(60):
-            if process.poll() is not None:
-                raise Failure("Could not connect to the dashboard. Try again: forge open")
-            try:
-                if httpx.get(base + "/health/live", timeout=2).status_code == 200:
-                    break
-            except httpx.HTTPError:
-                time.sleep(0.5)
-        else:
+    if not ready:
+        dashboard.start(server, port)
+        if not dashboard.answers(port, wait=30):
+            dashboard.stop()
             raise Failure("The dashboard did not answer. Run: forge status")
-        if args.no_browser:
-            print(base + link, flush=True)
-        else:
-            browse(base + link)
-        print("The dashboard stays available until you press Ctrl+C. CI keeps running without it.")
-        process.wait()
-    except KeyboardInterrupt:
-        print()
-    finally:
-        process.terminate()
-        process.wait()
+    address = f"http://127.0.0.1:{port}{link}"
+    if args.no_browser:
+        print(address)
+    else:
+        browse(address)
+    print("The dashboard keeps running, so you can close this terminal. Stop it: forge close")
+
+
+def close(args: argparse.Namespace) -> None:
+    if dashboard.stop():
+        print("The dashboard is closed on this computer. CI keeps running.")
+    else:
+        print("The dashboard is not open on this computer.")
 
 
 def status(args: argparse.Namespace) -> None:
@@ -686,18 +684,20 @@ def outdated(main: Server, always: bool) -> tuple[dict[str, Server], list[str]]:
     new = updates.version()
     old: dict[str, Server] = {}
     failed = []
-    for name, server in {MAIN: main, **workers.load(main)}.items():
+    fleet = {f"{main.target} (main)": main}
+    fleet |= {f"{s.target} ({name})": s for name, s in workers.load(main).items()}
+    for name, server in fleet.items():
         try:
             found, running = updates.installed(server, server is main)
         except Disconnected:
             if server is main:
                 raise
-            ui.bad(f"{name}: could not connect to {server.target}")
+            ui.bad(f"{name}: could not connect")
             failed.append(name)
             continue
         if not found:
             if server is main:
-                raise Failure(f"Forge CI is not installed on {server.target}. Run: forge setup")
+                raise Failure(f"Forge CI is not installed on {name}. Run: forge setup")
             ui.bad(f"{name}: Forge CI is not installed there. Add it again: forge workers add")
             failed.append(name)
         elif updates.newer(found, new):
@@ -746,6 +746,7 @@ def uninstall(args: argparse.Namespace) -> None:
     if args.purge:
         print("It also deletes run history and GitHub credentials.")
     confirm("Remove it?", args.yes)
+    dashboard.stop()
     # Copy first because the script removes its own folder.
     script = (REMOTE / "install.sh").read_bytes()
     extra = ["--purge"] if args.purge else []
@@ -764,7 +765,7 @@ def login_options(p: argparse.ArgumentParser) -> None:
 
 
 def main() -> None:
-    # Exit normally when stopped, so `forge open` closes its SSH tunnel.
+    # Exit normally when stopped, so that unfinished work is cleaned up.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     # Keep our messages in order with the output that ssh writes directly.
     if isinstance(sys.stdout, io.TextIOWrapper):
@@ -812,10 +813,12 @@ def main() -> None:
     p = commands.add_parser("repos", help="Refresh the enabled repositories")
     p.add_argument("--all", action="store_true", help="show every name, however many there are")
     p.set_defaults(run=repos)
-    p = commands.add_parser("open", help="Open the dashboard on this computer")
+    p = commands.add_parser("open", help="Open the dashboard and keep it in the background")
     p.add_argument("--local-port", type=int, help=f"default {DASHBOARD_PORT}, or any free port")
-    p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--no-browser", action="store_true", help="only print the sign-in link")
     p.set_defaults(run=tunnel)
+    p = commands.add_parser("close", help="Stop the dashboard on this computer. CI keeps running")
+    p.set_defaults(run=close)
     p = commands.add_parser("status", help="Show services and recent messages")
     p.set_defaults(run=status)
     p = commands.add_parser("host", help="Prepare a dashboard for Cloudflare or Vercel")
