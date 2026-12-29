@@ -118,6 +118,7 @@ function Runs({ scope, data, place, go }: Views) {
   return (
     <>
       {missing}
+      {workflow && failure}
       <div className="workflows">
         <div className="side-list" role="group" aria-label="Workflows">
           <h2>Workflows</h2>
@@ -149,18 +150,12 @@ function Runs({ scope, data, place, go }: Views) {
           ))}
         </div>
         {workflow ? (
-          <>
-            {failure}
-            <WorkflowView
-              key={workflow.name}
-              {...shared}
-              list={workflow.runs}
-            />
-          </>
+          <WorkflowView key={workflow.name} {...shared} list={workflow.runs} />
         ) : (
           <ActionsJobs
             scope={scope}
             data={data}
+            // A run opens with nothing chosen, on purpose.
             open={(j) => go({ run: runId(j), job: null })}
           />
         )}

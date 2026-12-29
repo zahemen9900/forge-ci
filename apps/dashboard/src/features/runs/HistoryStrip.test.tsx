@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { HistoryStrip } from "./HistoryStrip";
@@ -58,4 +58,28 @@ it("describes a run while it is pointed at or focused", async () => {
   expect(screen.queryByRole("tooltip")).toBeNull();
   await user.click(newest);
   expect(choose).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+it("stays open while the pointer moves onto the card", async () => {
+  const choose = vi.fn();
+  render(
+    <HistoryStrip
+      runs={[run]}
+      now={0}
+      action="Show this run"
+      choose={choose}
+    />,
+  );
+  const user = userEvent.setup();
+  const wait = () => new Promise((done) => setTimeout(done, 250));
+  await user.hover(screen.getByRole("button"));
+  // The gap between the bar and the card.
+  await user.hover(document.body);
+  await user.hover(screen.getByRole("tooltip"));
+  await act(wait);
+  await user.click(screen.getByText("Show this run"));
+  expect(choose).toHaveBeenCalledExactlyOnceWith(1);
+  await user.hover(document.body);
+  await act(wait);
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });

@@ -39,6 +39,10 @@ export function HistoryStrip({
     null,
   );
   const tip = useId();
+  // Leaves time to move across the gap and onto the card.
+  const leaving = useRef(0);
+  const stay = () => clearTimeout(leaving.current);
+  useEffect(() => stay, []);
   const run = runs.find((r) => r.id === over?.id);
   useEffect(() => {
     if (!over) return;
@@ -58,7 +62,12 @@ export function HistoryStrip({
       className="history-strip"
       role="group"
       aria-label={title ?? "Recent runs"}
-      onPointerLeave={() => setOver(null)}
+      // The card is a child in React, so these also cover pointing at it.
+      onPointerEnter={stay}
+      onPointerLeave={() => {
+        stay();
+        leaving.current = window.setTimeout(() => setOver(null), 180);
+      }}
     >
       {title === undefined && <small>Recent runs</small>}
       {[...runs].reverse().map((r) => (
@@ -87,7 +96,14 @@ export function HistoryStrip({
       {run &&
         over &&
         createPortal(
-          <Tip id={tip} run={run} at={over.at} now={now} action={action} />,
+          <Tip
+            id={tip}
+            run={run}
+            at={over.at}
+            now={now}
+            action={action}
+            choose={() => choose(run.id)}
+          />,
           document.body,
         )}
     </div>
@@ -100,12 +116,14 @@ function Tip({
   at,
   now,
   action,
+  choose,
 }: {
   id: string;
   run: Mark;
   at: HTMLElement;
   now: number;
   action: string;
+  choose: () => void;
 }) {
   const card = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -154,7 +172,10 @@ function Tip({
       )}
       <footer>
         <When at={run.created} />
-        <span>{action}</span>
+        {/* Keyboards use the bar itself. Keep its focus, or the card would close. */}
+        <span onMouseDown={(e) => e.preventDefault()} onClick={choose}>
+          {action}
+        </span>
       </footer>
     </div>
   );

@@ -235,7 +235,6 @@ main:has(.workflows, .run-view) {
   border-radius: 11px;
   box-shadow: 0 14px 34px #15161738;
   font-size: 13px;
-  pointer-events: none;
 }
 .run-tip:after {
   content: "";

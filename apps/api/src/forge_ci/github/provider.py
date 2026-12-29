@@ -82,8 +82,11 @@ def snapshot(
     project: Project,
     auth: str,
     unknown: Callable[[set[int]], list[int]] = lambda seen: [],
-) -> list[dict[str, Any]]:
-    """Every open pull request, and those `unknown` asks for because they are not open."""
+) -> tuple[list[dict[str, Any]], SyncFailure | None]:
+    """Every open pull request, and those `unknown` asks for because they are not open.
+
+    A rate limit met while asking for the latter is returned, so the rest can still be saved.
+    """
     token = checked(
         http.post(
             f"{API}/app/installations/{project.installation}/access_tokens",
@@ -115,6 +118,8 @@ def snapshot(
             result.append(pull(raw, project))
         except (SyncFailure, httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
             # Only how it ended is missing. The next sync asks again.
-            if not isinstance(exc, SyncFailure) or exc.code != "access_denied":
+            if not isinstance(exc, SyncFailure):
                 break
-    return result
+            if exc.code == "rate_limited":
+                return result, exc
+    return result, None

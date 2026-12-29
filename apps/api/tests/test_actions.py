@@ -862,3 +862,21 @@ def test_pull_requests_list_the_closed_ones_that_ran_here(forge):
     jobs = forge.get(PROJECT + "/actions?run=501").json()["jobs"]
     assert {j["id"] for j in jobs} == {4, 5}
     assert forge.get(PROJECT + "/actions?run=0").status_code == 404
+
+
+def test_runs_are_never_listed_in_part(forge):
+    login(forge)
+    with forge.app.state.engine.begin() as db:
+        # Run 600 has more jobs than the limit, and its oldest one failed.
+        for job in range(1, 131):
+            run = 500 if job <= 5 else 600
+            db.execute(
+                text("""INSERT INTO actions_jobs VALUES(:id,11,:run,'CI',:name,'topic',:sha,
+                'push','','completed',:c,1,NULL,:id,:id,:id,0,NULL)"""),
+                dict(id=job, run=run, name=f"Job {job}", sha=SHA)
+                | dict(c="failure" if job == 6 else "success"),
+            )
+    for query in ("", "?run=600"):
+        jobs = forge.get(PROJECT + "/actions" + query).json()["jobs"]
+        assert [j["id"] for j in jobs] == list(range(130, 5, -1))
+        assert jobs[-1]["conclusion"] == "failure"

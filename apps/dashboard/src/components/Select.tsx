@@ -33,20 +33,26 @@ function match(options: Option<Value>[], typed: string, from: number) {
   return -1;
 }
 
-function place(trigger: HTMLElement): CSSProperties {
+function place(trigger: HTMLElement, count: number): CSSProperties {
   const box = trigger.getBoundingClientRect();
   const width = document.documentElement.clientWidth;
-  const top = box.bottom + 6;
+  // Open upwards when the options do not fit below and there is more space above.
+  const below = window.innerHeight - box.bottom - 18;
+  const above = box.top - 18;
+  const wanted = Math.min(380, count * 36 + 12);
+  const up = below < wanted && above > below;
   // Long names may use the space beside the sidebar. Grow towards the wider side.
   const side =
     box.left + box.right > width
       ? { right: width - box.right, maxWidth: Math.min(420, box.right - 12) }
       : { left: box.left, maxWidth: Math.min(420, width - box.left - 12) };
   return {
-    top,
+    ...(up
+      ? { bottom: window.innerHeight - box.top + 6 }
+      : { top: box.bottom + 6 }),
     ...side,
     minWidth: box.width,
-    maxHeight: Math.max(120, Math.min(380, window.innerHeight - top - 12)),
+    maxHeight: Math.min(380, up ? above : below),
   };
 }
 
@@ -92,7 +98,8 @@ export function Select<T extends Value>({
 
   useLayoutEffect(() => {
     if (!open) return;
-    const move = () => trigger.current && setStyle(place(trigger.current));
+    const move = () =>
+      trigger.current && setStyle(place(trigger.current, options.length));
     move();
     const outside = (e: PointerEvent) => {
       const target = e.target as Node;
@@ -107,7 +114,7 @@ export function Select<T extends Value>({
       window.removeEventListener("scroll", move, true);
       document.removeEventListener("pointerdown", outside);
     };
-  }, [open]);
+  }, [open, options.length]);
   // Not on hover: the list would move under the pointer.
   const [reveal, setReveal] = useState(0);
   useEffect(() => {

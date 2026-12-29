@@ -11,7 +11,8 @@ def upgrade() -> None:
     op.execute("ALTER TABLE pulls ADD COLUMN closed INTEGER")
     op.execute("ALTER TABLE pulls ADD COLUMN merged INTEGER")
     op.execute("ALTER TABLE actions_jobs ADD COLUMN pull INTEGER")
-    op.execute("CREATE INDEX actions_pull ON actions_jobs(project,pull)")
+    # The last three find the job that a rerun replaced.
+    op.execute("CREATE INDEX actions_pull ON actions_jobs(project,pull,run_id,name,created)")
     # GitHub no longer tells for earlier jobs. Their branch does, if only one used it.
     same = """FROM pulls p WHERE p.project=actions_jobs.project
       AND p.ref=actions_jobs.branch AND p.fork=0"""

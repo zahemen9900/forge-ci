@@ -381,6 +381,8 @@ test("closed pull requests stay listed, and their older runs open", async ({
         return json([
           { id: 5, name: "a/b", active: true, has_runs: true, role: "viewer" },
         ]);
+      case "projects/5/pulls/3":
+        return json({ ...list[1], number: 3, title: "On a later page" });
       case "projects/5/pulls": {
         const state = url.searchParams.get("state");
         return json(list.filter((p) => state === "all" || p.state === state));
@@ -435,4 +437,26 @@ test("closed pull requests stay listed, and their older runs open", async ({
   await expect(
     page.getByRole("button", { name: "Merged work", expanded: true }),
   ).toBeVisible();
+  // Nothing in a run's row is cut off beside the sidebar or on a phone.
+  for (const width of [1100, 820, 701, 675, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const row = page.getByRole("listitem").first().getByRole("link");
+    expect(
+      await row.evaluate((el) => {
+        const end = el.getBoundingClientRect().right;
+        return (
+          el.scrollWidth <= el.clientWidth &&
+          el.querySelector("strong")!.clientWidth > 15 &&
+          [...el.children].every((c) => c.getBoundingClientRect().right <= end)
+        );
+      }),
+      `row at ${width}px`,
+    ).toBe(true);
+  }
+  // A link can name one that the current page of the list does not have.
+  await page.goto("/pulls?project=5&pull=3");
+  await expect(
+    page.getByRole("button", { name: "On a later page", expanded: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Still open")).toBeVisible();
 });

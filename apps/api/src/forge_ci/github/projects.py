@@ -52,7 +52,8 @@ def info(db: Connection, p: Project, role: Role, used: set[int]) -> ProjectInfo:
         has_runs=p.id in used,
         synced=row["synced"] if row else None,
         sync_status=latest["status"] if latest else None,
-        failure=latest["failure"] if latest else None,
+        # A finished sync keeps a rate limit only to delay the next one.
+        failure=latest["failure"] if latest and latest["status"] != "done" else None,
     )
 
 

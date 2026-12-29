@@ -172,7 +172,7 @@ def usage(request: Request, body: UsageReport) -> dict[str, bool]:
 
 @router.get("/api/v1/projects/{project_id}/actions")
 def jobs(request: Request, project_id: int, run: int | None = None) -> Row:
-    """The newest jobs, or every job of one run that may be older."""
+    """The runs of the newest jobs, or one run that may be older. Runs are always whole."""
     if run is not None and not 0 < run < 2**63:
         raise HTTPException(404)
     with request.app.state.engine.connect() as db:
@@ -183,8 +183,9 @@ def jobs(request: Request, project_id: int, run: int | None = None) -> Row:
             """SELECT j.id,run_id,workflow,name,branch,sha,event,url,j.status,conclusion,runnable,
             created,j.started,completed,pull,worker FROM actions_jobs j
             LEFT JOIN runners ON runners.id=substr(runner,7) AND runner LIKE 'forge-%'
-            WHERE j.project=:p AND (:run IS NULL OR run_id=:run)
-            ORDER BY created DESC,j.id DESC LIMIT 100""",
+            WHERE j.project=:p AND run_id IN (SELECT run_id FROM (SELECT run_id FROM actions_jobs
+            WHERE project=:p AND (:run IS NULL OR run_id=:run)
+            ORDER BY created DESC,id DESC LIMIT 100)) ORDER BY created DESC,j.id DESC""",
             p=p.id,
             run=run,
         )

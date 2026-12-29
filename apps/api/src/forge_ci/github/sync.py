@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import random
 import time
 from collections.abc import Callable
 from functools import partial
@@ -57,8 +58,10 @@ def unknown(engine: Engine, project: int, seen: set[int]) -> list[int]:
             AND pull NOT IN (SELECT number FROM pulls WHERE project=:p) ORDER BY 1 DESC"""),
             dict(p=project),
         ).all()
-    # Each one is a request, so spread a long list over several syncs.
-    return [n for n in found if n not in seen][:20]
+    # Each one is a request, so spread a long list over several syncs. Half of them are
+    # picked at random, because numbers that GitHub refuses would hold the first places.
+    left = [n for n in found if n not in seen]
+    return left[:10] + random.sample(left[10:], min(10, len(left[10:])))
 
 
 def eligible(item: dict[str, Any], pulls: list[dict[str, Any]]) -> bool:
@@ -83,6 +86,7 @@ def finish(
     pulls: list[dict[str, Any]],
     failure: SyncFailure | None,
     base: str | None,
+    limit: SyncFailure | None = None,
 ) -> None:
     now = int(time.time())
     with engine.begin() as db:
@@ -125,7 +129,11 @@ def finish(
             WHERE id=:project"""),
             dict(item, now=now),
         )
-        db.execute(text("UPDATE deliveries SET status='done',failure=NULL WHERE seq=:seq"), item)
+        # A done delivery with a rate limit still makes the next ones wait.
+        db.execute(
+            text("UPDATE deliveries SET status='done',failure=:code,due=:next WHERE seq=:seq"),
+            dict(item, code=limit and limit.code, next=now + (limit.delay if limit else 0)),
+        )
         if eligible(item, pulls) and digest(json.dumps(project.lanes)) == item["pipeline_digest"]:
             url = f"{base}/pulls?project={project.id}" if base else None
             for lane in project.lanes:
@@ -155,11 +163,11 @@ def process_one(
         ),
         None,
     )
-    pulls = []
-    failure = None
+    pulls: list[dict[str, Any]] = []
+    failure = limit = None
     if project:
         try:
-            pulls = snapshot(
+            pulls, limit = snapshot(
                 http,
                 project,
                 signer() if signer else app_jwt(cfg.signing_app(project)),
@@ -177,7 +185,7 @@ def process_one(
             AttributeError,
         ):
             failure = SyncFailure("provider_error")
-    finish(engine, item, project, pulls, failure, settings.public_base_url)
+    finish(engine, item, project, pulls, failure, settings.public_base_url, limit)
     return True
 
 

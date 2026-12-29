@@ -31,7 +31,7 @@ export function ActionsJobs({
   data: ActionsView;
   scope?: Scope;
   overview?: boolean;
-  /** Open a job somewhere else instead of in a dialog. */
+  /** Open the job's run instead of a dialog with the job. */
   open?: (job: ActionsJob) => void;
 }) {
   const { jobs } = data;

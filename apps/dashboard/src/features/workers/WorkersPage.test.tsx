@@ -16,12 +16,17 @@ const worker = {
   free_mb: 2048,
   remote: false,
 };
-async function show(storage: object, workers: object[] = [worker]) {
+async function show(
+  storage: object,
+  workers: object[] = [worker],
+  runs: object[] = [],
+) {
   const replies: [string, unknown][] = [
     ["/session", { login: "sam", csrf: "x", cache_id: "sam" }],
     ["/projects", [{ id: 5, name: "a/b", active: true, role: "viewer" }]],
     ["/storage?project_id=5", { logs: 0, artifacts: 0, ...storage }],
     ["/workers?project_id=5", workers],
+    ["/runs", runs],
   ];
   vi.stubGlobal("fetch", async (url: string) =>
     Response.json(replies.find(([path]) => url.endsWith(path))?.[1] ?? []),
@@ -93,4 +98,21 @@ it("starts with the main server and shows each server's own storage", async () =
   // The main server keeps the logs of native pipelines.
   expect(storage()).not.toHaveTextContent("512 B");
   expect(screen.getByText("4 GiB")).toBeVisible();
+});
+
+it("does not give one server the total of all, and shows native jobs", async () => {
+  const attempt = { id: "a", status: "running", worker: "vps-2", steps: [] };
+  const job = { id: "j", name: "Unit", status: "running", attempts: [attempt] };
+  await show(
+    { logs: 512, cache: 5 * 1024 },
+    [worker, { ...worker, id: "vps-2", remote: true }],
+    [{ id: "r", project_id: 5, number: 3, status: "running", jobs: [job] }],
+  );
+  const list = screen.getByRole("group", { name: "Servers" });
+  const extra = within(list).getByRole("button", { name: /vps-2/ });
+  expect(await within(extra).findByText(/Running a job/)).toBeVisible();
+  await userEvent.click(extra);
+  expect(screen.getAllByText("Not measured yet")).toHaveLength(2);
+  expect(screen.queryByText("Logs")).toBeNull();
+  expect(screen.getByText(/All servers keep 5 KiB/)).toBeVisible();
 });

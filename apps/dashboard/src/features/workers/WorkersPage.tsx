@@ -15,6 +15,7 @@ import {
   terminal,
   type ActionsJob,
   type ActionsView,
+  type Job,
   type Scope,
   type Storage,
   type Worker,
@@ -163,9 +164,10 @@ function Workers(scope: Scope) {
         <div className="servers">
           <div className="side-list" role="group" aria-label="Servers">
             {servers.map((w) => {
-              const busy = ran.find(
-                (j) => j.worker === w.id && jobStatus(j) === "running",
-              );
+              const busy =
+                ran.some(
+                  (j) => j.worker === w.id && jobStatus(j) === "running",
+                ) || jobs?.some(({ job }) => runsOn(job, w));
               return (
                 <button
                   key={w.id}
@@ -180,7 +182,7 @@ function Workers(scope: Scope) {
                   <i
                     className="server-light"
                     data-on={w.online || undefined}
-                    data-busy={busy ? true : undefined}
+                    data-busy={busy || undefined}
                   />
                   <span>
                     <strong>{w.id}</strong>
@@ -281,11 +283,7 @@ function Workers(scope: Scope) {
                 </div>
               </div>
               {jobs
-                ?.filter(({ job }) =>
-                  job.attempts.some(
-                    (a) => a.worker === shown.id && !terminal(a.status),
-                  ),
-                )
+                ?.filter(({ job }) => runsOn(job, shown))
                 .map(({ run, job }) => (
                   <Link
                     key={job.id}
@@ -312,7 +310,7 @@ function Workers(scope: Scope) {
               ) : storage.isPending ? (
                 <p role="status">Loading storage…</p>
               ) : (
-                <Usage {...share(storage.data, shown)} />
+                <Usage {...share(storage.data, shown, servers.length === 1)} />
               )}
             </section>
             <Recent
@@ -330,15 +328,19 @@ function Workers(scope: Scope) {
 /** Added, but its installation has not finished. */
 const joining = (w: Worker) => Boolean(w.remote && !w.last_seen);
 
-/** One server's part. An older API only knows the total of all servers. */
-function share(all: Storage, w: Worker): Storage {
+/** A native pipeline job that this server is working on. */
+const runsOn = (job: Job, w: Worker) =>
+  job.attempts.some((a) => a.worker === w.id && !terminal(a.status));
+
+/** One server's part. The totals only describe a server that is the only one. */
+function share(all: Storage, w: Worker, only: boolean): Storage {
   const own = all.workers?.[w.id];
-  if (!own) return all;
+  if (!own && only) return all;
   // Native pipelines store these on the main server, wherever they ran.
   const native = w.remote
     ? { logs: 0, artifacts: 0 }
     : { logs: all.logs, artifacts: all.artifacts };
-  return { ...native, ...own };
+  return { ...native, ...(own ?? { cache: null, network: null }) };
 }
 
 function Recent({

@@ -158,16 +158,19 @@ const nothing: Record<View, [string, string]> = {
   open: ["No open pull requests", "New ones appear here within five minutes."],
   closed: [
     "No closed pull requests",
-    "Closed ones stay here while their runs are kept, which is 30 days.",
+    "Closed ones stay here while their runs are kept, usually 30 days.",
   ],
 };
+
+const size = 25;
+const onPage = (list: Pull[], number: number) =>
+  list.slice(0, size).some((p) => p.number === number);
 
 function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
   const [params, setParams] = useSearchParams();
   const view = views.find(([v]) => v === params.get("state"))?.[0] ?? "all";
   const opened = Number(params.get("pull")) || null;
   const [offset, setOffset] = useState(0);
-  const size = 25;
   const pulls = useQuery({
     queryKey: ["private", cacheId, project.id, project.synced, offset, view],
     queryFn: () =>
@@ -194,8 +197,26 @@ function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
   const found = pulls.data?.filter(
     (p) => view === "all" || (p.state ?? "open") === view,
   );
+  // A link can name one that is on another page of the list.
+  const elsewhere = !!found && !!opened && !onPage(found, opened);
+  const linked = useQuery({
+    queryKey: ["private", cacheId, project.id, project.synced, "pull", opened],
+    queryFn: () => api<Pull>(`projects/${project.id}/pulls/${opened}`),
+    enabled: elsewhere,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 15000,
+  });
+  const listed = [
+    ...(elsewhere && linked.data ? [linked.data] : []),
+    ...(found?.slice(0, size) ?? []),
+  ];
+  function turn(to: number) {
+    setOffset(to);
+    go({ pull: null });
+  }
   const now = useNow(
-    !!found?.some((p) => p.runs?.some((r) => r.completed === null)),
+    listed.some((p) => p.runs?.some((r) => r.completed === null)),
   );
   return (
     <>
@@ -217,11 +238,11 @@ function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
         <p role="status">Loading pull requests…</p>
       ) : !found ? (
         <p role="alert">Unable to load pull requests.</p>
-      ) : !found.length ? (
+      ) : !listed.length ? (
         <EmptyState title={nothing[view][0]} description={nothing[view][1]} />
       ) : (
         <section className="pulls" aria-label="Pull requests">
-          {found.slice(0, size).map((p) => (
+          {listed.map((p) => (
             <PullRow
               key={p.number}
               project={project}
@@ -235,12 +256,12 @@ function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
       )}
       {(offset > 0 || (found?.length ?? 0) > size) && (
         <div className="repo-tools">
-          <button disabled={!offset} onClick={() => setOffset(offset - size)}>
+          <button disabled={!offset} onClick={() => turn(offset - size)}>
             Previous
           </button>
           <button
             disabled={(found?.length ?? 0) <= size}
-            onClick={() => setOffset(offset + size)}
+            onClick={() => turn(offset + size)}
           >
             Next
           </button>

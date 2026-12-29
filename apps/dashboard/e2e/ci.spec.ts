@@ -465,9 +465,10 @@ test("workflows open as a graph, and a run fills the page", async ({
     job(12, 1, "Test", old + 60, old + 660),
     job(11, 1, "Build", old, old + 60),
   ];
+  let failure: string | null = null;
   await page.route("**/projects/11/actions", (route) =>
     route.fulfill({
-      json: { enabled: true, runs_on: ["self-hosted"], failure: null, jobs },
+      json: { enabled: true, runs_on: ["self-hosted"], failure, jobs },
     }),
   );
   await page.route("**/projects/11/actions/*", (route) =>
@@ -516,6 +517,47 @@ test("workflows open as a graph, and a run fills the page", async ({
   await expect(dialog).toContainText("Total time1m 0s");
   await dialog.getByRole("link", { name: "View in runs" }).click();
   await expect(details.getByRole("heading", { name: "Build" })).toBeVisible();
+
+  // On a phone, choosing another stage brings it into the canvas at a readable size.
+  for (let i = 0; i < 8; i++)
+    jobs.push(job(30 + i, 1, `Check ${i}`, old + 60, old + 600));
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/runs?project=11&actions=1&job=30");
+  const inside = (name: RegExp) =>
+    stage(name).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const canvas = el.closest(".react-flow")!.getBoundingClientRect();
+      return (
+        box.width > 120 &&
+        box.left >= canvas.left &&
+        box.right <= canvas.right &&
+        box.top >= canvas.top &&
+        box.bottom <= canvas.bottom
+      );
+    });
+  await expect.poll(() => inside(/^Check 0/)).toBe(true);
+  expect(await inside(/^Check 7/)).toBe(false);
+  await stage(/^Check 7/).evaluate((el: HTMLElement) => el.click());
+  await expect(page).toHaveURL(/job=37/);
+  await expect.poll(() => inside(/^Check 7/)).toBe(true);
+
+  // A sync problem does not squeeze the graph into the list's column.
+  failure = "provider_error";
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/runs?project=11&workflow=CI");
+  await expect(page.getByRole("alert")).toBeVisible();
+  const graph = page.getByRole("region", { name: "CI workflow" });
+  expect((await graph.boundingBox())!.width).toBeGreaterThan(600);
+
+  // Near the bottom of the window, the status menu opens upwards.
+  await page.setViewportSize({ width: 1280, height: 330 });
+  await page.goto("/runs?project=11");
+  const status = page.getByRole("combobox", { name: "Job status" });
+  await status.evaluate((el) => el.scrollIntoView({ block: "end" }));
+  await status.focus();
+  await status.press("ArrowDown");
+  for (const option of await page.getByRole("option").all())
+    await expect(option).toBeInViewport({ ratio: 0.9 });
 });
 
 test("server details refresh for admins and stay private for viewers", async ({

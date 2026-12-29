@@ -193,10 +193,13 @@ function arrange(all: Stage[], vertical: boolean) {
  */
 function Refit({ shape, focus }: { shape: string; focus?: string }) {
   const { fitView } = useReactFlow();
-  const seen = useRef(shape);
+  // The canvas starts by showing everything, so a stage chosen before that counts as new.
+  const seen = useRef<{ shape: string; focus?: string }>({ shape });
   useEffect(() => {
-    if (seen.current === shape) return;
-    seen.current = shape;
+    const before = seen.current;
+    seen.current = { shape, focus };
+    // Closing a stage leaves the view where it is.
+    if (before.shape === shape && (!focus || before.focus === focus)) return;
     const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
     const frame = requestAnimationFrame(
       () =>
