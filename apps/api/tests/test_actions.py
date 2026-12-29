@@ -730,3 +730,47 @@ def test_a_worker_cannot_report_nonsense_or_for_another_worker(forge):
         entry = dict(id=rid, received=size, sent=0)
         assert post(forge, "/usage", dict(runners=[entry])).status_code == 422
     assert post(forge, "/usage", {}, token="x" * 40).status_code == 401
+
+
+def test_worker_boot_clears_orphaned_runner_and_wakes_poller(forge):
+    forge.fake.add(1)
+    poll(forge)
+    first = grant(forge)
+    assert first is not None
+    # Simulate an interrupted worker whose /finish never reached the API before restart.
+    wakes: list[float] = []
+    forge.app.state.wake_actions = lambda delay=0.0: wakes.append(delay)
+    # Another worker's active runner must stay untouched.
+    with forge.app.state.engine.begin() as db:
+        db.execute(
+            text("""INSERT INTO runners(id,project,worker,status,started,expires,deadline)
+            VALUES('other111111111111111111111111111',11,'remote','running',:now,:exp,:exp)"""),
+            dict(now=int(time.time()), exp=int(time.time()) + 300),
+        )
+    # A duplicate /poll must still stay fenced while the lease is open.
+    assert grant(forge) is None and wakes == []
+    # When the worker restarts and calls /boot, its own orphaned row closes immediately.
+    assert post(forge, "/boot", {}).is_success
+    assert wakes == [1.05]
+    with forge.app.state.engine.connect() as db:
+        mine = (
+            db.execute(text("SELECT status,ended FROM runners WHERE id=:id"), dict(id=first["id"]))
+            .mappings()
+            .one()
+        )
+        other = (
+            db.execute(
+                text("SELECT status,ended FROM runners WHERE id='other111111111111111111111111111'")
+            )
+            .mappings()
+            .one()
+        )
+    assert mine["status"] == "infrastructure_error" and mine["ended"] is not None
+    assert other["status"] == "running" and other["ended"] is None
+    # Once the woke poller refreshes GitHub (seen > ended), the worker immediately picks up work.
+    forge.fake.add(2)
+    with forge.app.state.engine.begin() as db:
+        db.execute(text("UPDATE runners SET ended=ended-5 WHERE id=:id"), dict(id=first["id"]))
+    poll(forge)
+    second = grant(forge)
+    assert second is not None and second["id"] != first["id"]

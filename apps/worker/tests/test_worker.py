@@ -364,3 +364,28 @@ def test_fail_fast() -> None:
     assert server.events[-1][1] == dict(
         status="failed", outputs={}, steps=[dict(name="smoke", status="failed", exit_code=3)]
     )
+
+
+def test_sigterm_stops_native_job_and_finishes_for_requeue() -> None:
+    events: list[str] = []
+
+    class Stopping(Stub):
+        def run(self, step: Job, write: Write, check: Check) -> int:
+            events.append("run")
+            raise SystemExit(0)
+
+        def stop_running(self) -> None:
+            events.append("stop_running")
+
+        def cleanup(self) -> None:
+            events.append("cleanup")
+            super().cleanup()
+
+    server = Server()
+    server.job.update(artifacts=[], junit=[])
+    with pytest.raises(SystemExit):
+        server.run(Stopping())
+    assert events == ["run", "stop_running", "cleanup"]
+    assert server.events[-1][0] == "finish"
+    assert server.events[-1][1]["status"] == "infrastructure_error"
+    assert server.events[-1][1]["steps"][0]["status"] == "infrastructure_error"

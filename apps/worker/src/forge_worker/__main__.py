@@ -41,11 +41,13 @@ def main() -> None:
         loops: list[Runner | Worker] = [Runner(client, host)]
         if os.getenv("FORGE_WORKER_NATIVE") == "1":
             loops.append(Worker(client, host, caps))
-        hot = 0
+        # Start warm so freshly started workers pick up queued work immediately once the API syncs.
+        hot = 5
         while True:
             busy = False
             for loop in loops:
                 try:
+                    loop.boot()
                     busy = loop.once() or busy
                 except httpx.HTTPError as exc:
                     print(f"API unavailable: {type(exc).__name__}", file=sys.stderr, flush=True)

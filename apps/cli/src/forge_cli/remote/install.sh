@@ -355,10 +355,13 @@ rootless() {
   chmod 755 "$OPT/shim/busctl"
   # Written by the runner account itself, so a link planted there gains nothing.
   as_runner mkdir -p "$STORE/docker" "$STORE/home/.config/docker" "$units/default.target.wants"
-  as_runner tee "$STORE/home/.config/docker/daemon.json" >/dev/null <<JSON
-{"data-root": "$STORE/docker", "exec-opts": ["native.cgroupdriver=systemd"], "log-driver": "none"}
-JSON
-  as_runner tee "$units/docker.service" >/dev/null <<UNIT
+  local daemon_json="$STORE/home/.config/docker/daemon.json"
+  local unit_file="$units/docker.service"
+  local old_daemon="" old_unit="" new_daemon new_unit
+  old_daemon=$(as_runner cat "$daemon_json" 2>/dev/null || true)
+  old_unit=$(as_runner cat "$unit_file" 2>/dev/null || true)
+  new_daemon=$(printf '{"data-root": "%s/docker", "exec-opts": ["native.cgroupdriver=systemd"], "log-driver": "none"}\n' "$STORE")
+  new_unit=$(cat <<UNIT
 [Unit]
 Description=Rootless Docker for Forge CI
 [Service]
@@ -377,14 +380,20 @@ TasksMax=infinity
 Delegate=yes
 KillMode=mixed
 UNIT
+)
+  printf '%s\n' "$new_daemon" | as_runner tee "$daemon_json" >/dev/null
+  printf '%s\n' "$new_unit" | as_runner tee "$unit_file" >/dev/null
   as_runner ln -sfn ../docker.service "$units/default.target.wants/docker.service"
   systemctl daemon-reload
   loginctl enable-linger "$RUN_USER"
   systemctl start "user@$RUN_UID.service"
   as_runner systemctl --user daemon-reload
-  # Restart to apply changes from a newer version.
-  systemctl stop forge-ci-worker.service 2>/dev/null || true
-  as_runner systemctl --user restart docker.service
+  # Only restart Docker when it is not yet running or its configuration changed.
+  if ! as_runner systemctl --user is-active --quiet docker.service ||
+    [ "$old_daemon" != "$new_daemon" ] || [ "$old_unit" != "$new_unit" ]; then
+    systemctl stop forge-ci-worker.service 2>/dev/null || true
+    as_runner systemctl --user restart docker.service
+  fi
   as_runner docker info --format 'Docker {{.ServerVersion}}, storage {{.Driver}}, cgroups by {{.CgroupDriver}}, data in {{.DockerRootDir}}'
 }
 
@@ -402,8 +411,10 @@ application() {
     rm -r -- "${tmp:?}"
   fi
   export UV_PYTHON_INSTALL_DIR=$OPT/python UV_NO_CACHE=1 UV_NO_CONFIG=1
-  # Virtual environments are not movable. Stop the services and rebuild in place.
-  systemctl stop forge-ci-worker.service forge-ci-api.service 2>/dev/null || true
+  # Virtual environments are not movable. Stop the worker first while the API is still
+  # reachable so any running job stops cleanly and closes its lease before the API stops.
+  systemctl stop forge-ci-worker.service 2>/dev/null || true
+  systemctl stop forge-ci-api.service 2>/dev/null || true
   "$OPT/bin/uv" venv -q --clear --managed-python --python 3.12 "$OPT/venv"
   "$OPT/bin/uv" pip install -q --python "$OPT/venv/bin/python" --require-hashes -r "$HERE/requirements.txt"
   "$OPT/bin/uv" pip install -q --python "$OPT/venv/bin/python" --no-deps "$HERE"/forge_ci-*.whl
@@ -516,6 +527,7 @@ RequiresMountsFor=$STORE
 # The worker reports ready after its safety checks and first contact with the API.
 Type=notify
 TimeoutStartSec=180
+TimeoutStopSec=45
 User=$RUN_USER
 Group=$RUN_USER
 Slice=forgeci.slice

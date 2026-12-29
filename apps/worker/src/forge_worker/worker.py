@@ -172,6 +172,16 @@ class Worker:
         self.runtime = runtime
         self.capabilities = capabilities
         self.registered = False
+        self.booted = False
+
+    def boot(self) -> None:
+        """Tell the API this process just started so any orphaned attempt re-queues immediately."""
+        if self.booted:
+            return
+        response = self.client.post(PREFIX + "/boot", json={})
+        if response.status_code not in (404, 405):
+            response.raise_for_status()
+        self.booted = True
 
     def once(self) -> bool:
         reason, free = self.runtime.ready()
@@ -203,6 +213,7 @@ class Worker:
         steps: list[Job] = []
         outputs: Job = {}
         status = "infrastructure_error"
+        interrupted = False
         lease.thread.start()
         try:
             job = validate(job, self.capabilities)
@@ -236,16 +247,31 @@ class Worker:
             status = "timed_out"
         except Canceled:
             status = "canceled"
+        except (SystemExit, KeyboardInterrupt):
+            interrupted = True
+            status = "infrastructure_error"
+            raise
         except Exception:
             status = "infrastructure_error"
         finally:
             try:
+                if interrupted:
+                    stop = getattr(self.runtime, "stop_running", None)
+                    if callable(stop):
+                        stop()
                 self.runtime.cleanup()
             except Exception:
                 status = "infrastructure_error"
             finally:
                 lease.stop.set()
                 lease.thread.join()
+            if interrupted:
+                if steps and steps[-1]["status"] == "running":
+                    steps[-1]["status"] = status
+                try:
+                    lease.post("finish", status=status, steps=steps, outputs={})
+                except (Lost, httpx.HTTPError):
+                    pass
         if isinstance(lease.failure, Lost):
             return True
         if isinstance(lease.failure, Canceled):
