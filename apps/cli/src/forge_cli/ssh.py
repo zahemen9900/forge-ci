@@ -18,6 +18,10 @@ class Failure(Exception):
     """A message for the owner. No traceback is needed."""
 
 
+class Stopped(Failure):
+    """The owner pressed Ctrl+C."""
+
+
 class Disconnected(Failure):
     """The connection dropped or never opened. The VPS may still be working."""
 

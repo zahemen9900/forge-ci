@@ -8,7 +8,8 @@ import { RepoList } from "../../components/RepoList";
 const commands = [
   ["forge github", "Connect an account or change repositories"],
   ["forge repos", "Refresh the repositories you enabled on GitHub"],
-  ["forge setup", "Upgrade Forge CI or change its CPU and memory limits"],
+  ["forge update", "Update Forge CI on your computer and servers"],
+  ["forge setup", "Change the CPU and memory limits or use another VPS"],
   ["forge status", "Show services and recent messages"],
   ["forge uninstall", "Remove Forge CI from the VPS"],
 ];
