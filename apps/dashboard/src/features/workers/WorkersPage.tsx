@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Cpu, HardDrive, Plus } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Cpu, HardDrive, History, Plus } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { EmptyState } from "../../components/EmptyState";
 import { Badge, ProjectPage } from "../../components/ProjectPage";
 import {
@@ -10,11 +10,18 @@ import {
   stamp,
   bytes,
   day,
+  jobStatus,
+  statusName,
   terminal,
+  type ActionsJob,
+  type ActionsView,
   type Scope,
   type Storage,
   type Worker,
 } from "../../api/ci";
+import { runId } from "../runs/graph";
+import { Dot, When } from "../runs/JobActivity";
+import { duration, elapsed, useNow } from "../runs/timing";
 import { AddWorker, RemoveWorker } from "./WorkerDialogs";
 
 const modes = { pause: "paused", drain: "draining", resume: "active" };
@@ -87,6 +94,20 @@ function Workers(scope: Scope) {
   const action = useAction(scope);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState("");
+  const [params, setParams] = useSearchParams();
+  const actions = useRead<ActionsView>(
+    scope,
+    "projects/" + scope.project.id + "/actions",
+  );
+  const ran = actions.data?.jobs ?? [];
+  const now = useNow(ran.some((j) => jobStatus(j) === "running"));
+  // The main server first, then the others in the order they were added.
+  const servers = [...(workers.data ?? [])].sort(
+    (a, b) => Number(a.remote ?? false) - Number(b.remote ?? false),
+  );
+  const shown =
+    servers.find((w) => w.id === params.get("server")) ?? servers[0];
+  const total = storage.data?.cache;
   const admin = scope.project.role === "administrator";
   const jobs = runs.isError
     ? undefined
@@ -101,19 +122,6 @@ function Workers(scope: Scope) {
         );
   return (
     <>
-      <section className="storage">
-        <h2>
-          <HardDrive />
-          Project storage
-        </h2>
-        {storage.isError ? (
-          <p role="alert">Unable to load storage usage.</p>
-        ) : storage.isPending ? (
-          <p role="status">Loading storage…</p>
-        ) : (
-          <Usage {...storage.data} />
-        )}
-      </section>
       <div className="spread workers-title">
         <div>
           <h2>Servers</h2>
@@ -152,29 +160,74 @@ function Workers(scope: Scope) {
       ) : !workers.data.length ? (
         empty
       ) : (
-        workers.data.map((w) => {
-          const current = jobs?.filter(({ job }) =>
-            job.attempts.some((a) => a.worker === w.id && !terminal(a.status)),
-          );
-          // Added, but its installation has not finished.
-          const joining = Boolean(w.remote && !w.last_seen);
-          return (
-            <section className="worker" key={w.id}>
+        <div className="servers">
+          <div className="side-list" role="group" aria-label="Servers">
+            {servers.map((w) => {
+              const busy = ran.find(
+                (j) => j.worker === w.id && jobStatus(j) === "running",
+              );
+              return (
+                <button
+                  key={w.id}
+                  aria-pressed={w === shown}
+                  onClick={() =>
+                    setParams(
+                      { project: String(scope.project.id), server: w.id },
+                      { replace: true },
+                    )
+                  }
+                >
+                  <i
+                    className="server-light"
+                    data-on={w.online || undefined}
+                    data-busy={busy ? true : undefined}
+                  />
+                  <span>
+                    <strong>{w.id}</strong>
+                    <small>
+                      {w.remote ? "Extra worker" : "Main server"} ·{" "}
+                      {joining(w)
+                        ? "Setting up"
+                        : !w.online
+                          ? "Offline"
+                          : busy
+                            ? "Running a job"
+                            : w.mode === "active"
+                              ? "Online"
+                              : statusName(w.mode)}
+                    </small>
+                  </span>
+                </button>
+              );
+            })}
+            {servers.length > 1 && total != null && (
+              <p className="servers-total">
+                All servers keep {bytes(total)} of cache for{" "}
+                {scope.project.name}
+              </p>
+            )}
+          </div>
+          <div className="server" key={shown.id}>
+            <section className="worker" aria-label={shown.id}>
               <div className="row">
                 <h2>
                   <Cpu />
-                  {w.id}
+                  {shown.id}
                 </h2>
                 <Badge
                   status={
-                    w.online ? "online" : joining ? "setting_up" : "offline"
+                    shown.online
+                      ? "online"
+                      : joining(shown)
+                        ? "setting_up"
+                        : "offline"
                   }
                 />
-                <Badge status={w.mode} />
+                <Badge status={shown.mode} />
                 {admin && (
                   <div className="actions">
                     {Object.entries(modes)
-                      .filter(([, mode]) => w.mode !== mode)
+                      .filter(([, mode]) => shown.mode !== mode)
                       .map(([name]) => (
                         <button
                           key={name}
@@ -183,18 +236,20 @@ function Workers(scope: Scope) {
                             action.mutate({
                               path:
                                 "workers/" +
-                                encodeURIComponent(w.id) +
+                                encodeURIComponent(shown.id) +
                                 "/" +
                                 name +
                                 query,
                             })
                           }
                         >
-                          {name[0].toUpperCase() + name.slice(1)}
+                          {statusName(name)}
                         </button>
                       ))}
-                    {w.remote && (
-                      <button onClick={() => setRemoving(w.id)}>Remove</button>
+                    {shown.remote && (
+                      <button onClick={() => setRemoving(shown.id)}>
+                        Remove
+                      </button>
                     )}
                   </div>
                 )}
@@ -202,46 +257,133 @@ function Workers(scope: Scope) {
               <div className="worker-info">
                 <div>
                   <small>Readiness</small>
-                  {joining
+                  {joining(shown)
                     ? "Waiting for the installation"
-                    : !w.online
+                    : !shown.online
                       ? "Offline"
-                      : w.ready
+                      : shown.ready
                         ? "Ready"
-                        : w.reason?.replaceAll("_", " ") || "Not ready"}
+                        : shown.reason?.replaceAll("_", " ") || "Not ready"}
                 </div>
                 <div>
                   <small>Capabilities</small>
-                  {w.capabilities.join(", ") || "None reported"}
+                  {shown.capabilities.join(", ") || "None reported"}
                 </div>
                 <div>
                   <small>Free disk</small>
-                  {w.last_seen ? bytes(w.free_mb * 1024 ** 2) : "Not received"}
+                  {shown.last_seen
+                    ? bytes(shown.free_mb * 1024 ** 2)
+                    : "Not received"}
                 </div>
                 <div>
                   <small>Last heartbeat</small>
-                  {w.last_seen ? stamp(w.last_seen) : "Not received"}
+                  {shown.last_seen ? stamp(shown.last_seen) : "Not received"}
                 </div>
               </div>
-              {current?.map(({ run, job }) => (
-                <Link
-                  key={job.id}
-                  to={
-                    "/runs?" +
-                    new URLSearchParams({
-                      project: String(scope.project.id),
-                      run: run.id,
-                    })
-                  }
-                >
-                  {job.name} · PR #{run.number} · {job.cpu} CPU ·{" "}
-                  {job.memory_mb} MiB
-                </Link>
-              ))}
+              {jobs
+                ?.filter(({ job }) =>
+                  job.attempts.some(
+                    (a) => a.worker === shown.id && !terminal(a.status),
+                  ),
+                )
+                .map(({ run, job }) => (
+                  <Link
+                    key={job.id}
+                    to={
+                      "/runs?" +
+                      new URLSearchParams({
+                        project: String(scope.project.id),
+                        run: run.id,
+                      })
+                    }
+                  >
+                    {job.name} · PR #{run.number} · {job.cpu} CPU ·{" "}
+                    {job.memory_mb} MiB
+                  </Link>
+                ))}
             </section>
-          );
-        })
+            <section className="storage" aria-label="Project storage">
+              <h2>
+                <HardDrive />
+                Project storage
+              </h2>
+              {storage.isError ? (
+                <p role="alert">Unable to load storage usage.</p>
+              ) : storage.isPending ? (
+                <p role="status">Loading storage…</p>
+              ) : (
+                <Usage {...share(storage.data, shown)} />
+              )}
+            </section>
+            <Recent
+              scope={scope}
+              jobs={ran.filter((j) => j.worker === shown.id)}
+              now={now}
+            />
+          </div>
+        </div>
       )}
     </>
+  );
+}
+
+/** Added, but its installation has not finished. */
+const joining = (w: Worker) => Boolean(w.remote && !w.last_seen);
+
+/** One server's part. An older API only knows the total of all servers. */
+function share(all: Storage, w: Worker): Storage {
+  const own = all.workers?.[w.id];
+  if (!own) return all;
+  // Native pipelines store these on the main server, wherever they ran.
+  const native = w.remote
+    ? { logs: 0, artifacts: 0 }
+    : { logs: all.logs, artifacts: all.artifacts };
+  return { ...native, ...own };
+}
+
+function Recent({
+  scope,
+  jobs,
+  now,
+}: {
+  scope: Scope;
+  jobs: ActionsJob[];
+  now: number;
+}) {
+  if (!jobs.length) return null;
+  return (
+    <section className="server-jobs" aria-label="Recent jobs">
+      <h2>
+        <History />
+        Recent jobs
+      </h2>
+      <ul>
+        {jobs.slice(0, 6).map((job) => {
+          const time = elapsed(job, now);
+          return (
+            <li key={job.id}>
+              <Link
+                to={
+                  "/runs?" +
+                  new URLSearchParams({
+                    project: String(scope.project.id),
+                    actions: String(runId(job)),
+                    job: String(job.id),
+                  })
+                }
+              >
+                <Dot status={jobStatus(job)} />
+                <strong>{job.name}</strong>
+                <small>
+                  {job.workflow} · {job.branch}
+                </small>
+                <span>{time === null ? "—" : duration(time)}</span>
+                <When at={job.started ?? job.created} />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

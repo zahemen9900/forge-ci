@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Check,
+  CircleDashed,
   Clock3,
   GitBranch,
   Copy,
@@ -19,7 +20,11 @@ import { ActionOutput } from "./ActionOutput";
 import { Badge } from "../../components/ProjectPage";
 import { Terrain } from "../../components/Terrain";
 
-import { duration, elapsed } from "./timing";
+import { duration, elapsed, eta } from "./timing";
+import { jobEstimate } from "./graph";
+
+const hasOutput = (state: string) =>
+  !["queued", "blocked", "skipped"].includes(state);
 export function Dot({ status }: { status: string }) {
   const Icon =
     (
@@ -29,6 +34,7 @@ export function Dot({ status }: { status: string }) {
         running: LoaderCircle,
         queued: Clock3,
         blocked: TriangleAlert,
+        waiting: CircleDashed,
       } as Record<string, typeof Check>
     )[status] ?? Minus;
   return (
@@ -130,108 +136,192 @@ export function Performance({ jobs, now, inspect }: Props) {
   );
 }
 
-export function Inspector({
-  job,
-  now,
-  scope,
-  linked = false,
-}: {
-  job: ActionsJob;
-  now: number;
-  scope?: Scope;
-  linked?: boolean;
-}) {
+/** Local time, with UTC on hover. */
+export function When({ at }: { at: number }) {
+  const date = new Date(at * 1000);
+  return (
+    <time dateTime={date.toISOString()} title={date.toUTCString()}>
+      {date.toLocaleString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+      })}
+    </time>
+  );
+}
+export function Commit({ sha }: { sha: string }) {
   const [message, setMessage] = useState("");
-  const time = elapsed(job, now);
-  const state = jobStatus(job);
-  const events: [string, number | null][] = [["Created", job.created]];
-  if (job.started != null) events.push(["Started", job.started]);
-  if (job.completed != null) events.push(["Completed", job.completed]);
-  else if (state === "queued") events.push(["Waiting for a runner", null]);
-  else if (state === "running") events.push(["Executing job", null]);
   async function copy() {
     try {
-      await navigator.clipboard.writeText(job.sha);
+      await navigator.clipboard.writeText(sha);
       setMessage("Copied");
     } catch {
       setMessage("Copy unavailable");
     }
   }
   return (
-    <div className="inspector">
-      <div className="spread">
-        <span className="eyebrow">{job.workflow}</span>
-        <Badge status={state} />
-      </div>
-      <h2>{job.name}</h2>
-      <div className="identity">
-        <GitBranch size={15} />
-        {job.branch}
-        <GitCommitHorizontal size={17} />
-        <code title={job.sha}>{job.sha.slice(0, 8)}</code>
-        <button
-          onClick={copy}
-          title="Copy commit SHA"
-          aria-label="Copy commit SHA"
-        >
-          <Copy size={14} />
-        </button>
-        <span role="status">{message}</span>
-      </div>
-      <dl>
-        <div>
-          <dt>Duration</dt>
-          <dd>{time === null ? "—" : duration(time)}</dd>
+    <span className="commit">
+      <code title={sha}>{sha.slice(0, 8)}</code>
+      <button
+        onClick={copy}
+        title="Copy commit SHA"
+        aria-label="Copy commit SHA"
+      >
+        <Copy size={13} />
+      </button>
+      <span role="status">{message}</span>
+    </span>
+  );
+}
+
+/** One job. Its links, times and date stay at the top while the rest scrolls. */
+export function JobPanel({
+  job,
+  jobs,
+  now,
+  scope,
+  link,
+  close,
+}: {
+  job: ActionsJob;
+  /** Recent jobs, used to estimate the time left. */
+  jobs: ActionsJob[];
+  now: number;
+  scope?: Scope;
+  link?: { to: string; text: string };
+  close?: () => void;
+}) {
+  const time = elapsed(job, now);
+  const state = jobStatus(job);
+  const open = state === "queued" || state === "running";
+  const events: [string, number | null][] = [["Created", job.created]];
+  // GitHub gives a waiting job a start time too.
+  if (job.started != null && state !== "queued" && state !== "blocked")
+    events.push(["Started", job.started]);
+  if (job.completed != null) events.push(["Completed", job.completed]);
+  else if (state === "queued") events.push(["Waiting for a runner", null]);
+  else if (state === "running") events.push(["Executing job", null]);
+  return (
+    <>
+      <header className="job-top">
+        <div className="job-bar">
+          <Dot status={state} />
+          <h2>{job.name}</h2>
+          <div className="job-links">
+            {link && (
+              <Link to={link.to}>
+                {link.text} <ChevronRight size={14} />
+              </Link>
+            )}
+            <a href={job.url} target="_blank" rel="noreferrer">
+              View logs on GitHub <ExternalLink size={14} />
+            </a>
+          </div>
+          {close && (
+            <button className="job-close" aria-label="Close" onClick={close}>
+              <X size={16} />
+            </button>
+          )}
         </div>
-        <div>
-          <dt>Queue time</dt>
-          <dd>
-            {job.started == null ? "—" : duration(job.started - job.created)}
-          </dd>
+        <dl className="facts">
+          {open ? (
+            <div>
+              <dt>ETA</dt>
+              <dd>
+                {eta(jobEstimate(job, jobs), state === "running" ? time : null)}
+              </dd>
+            </div>
+          ) : (
+            <div>
+              <dt>Total time</dt>
+              <dd>{time === null ? "—" : duration(time)}</dd>
+            </div>
+          )}
+          {state === "running" && (
+            <div>
+              <dt>Running for</dt>
+              <dd>{duration(time ?? 0)}</dd>
+            </div>
+          )}
+          {job.started != null && hasOutput(state) && (
+            <div>
+              <dt>Queue time</dt>
+              <dd>{duration(job.started - job.created)}</dd>
+            </div>
+          )}
+          {job.worker && (
+            <div>
+              <dt>Server</dt>
+              <dd>{job.worker}</dd>
+            </div>
+          )}
+          <div>
+            <dt>
+              {state === "queued" || state === "blocked" ? "Queued" : "Ran"}
+            </dt>
+            <dd>
+              <When
+                at={
+                  state === "queued" || state === "blocked"
+                    ? job.created
+                    : (job.started ?? job.created)
+                }
+              />
+            </dd>
+          </div>
+        </dl>
+      </header>
+      <div className="inspector">
+        <div className="identity">
+          <Badge status={state} />
+          <span className="with-icon">
+            <GitBranch size={15} />
+            {job.branch}
+          </span>
+          <span className="with-icon">
+            <GitCommitHorizontal size={17} />
+            <Commit sha={job.sha} />
+          </span>
+          <span>{job.workflow}</span>
         </div>
-      </dl>
-      {scope && state !== "queued" && state !== "blocked" && (
-        <ActionOutput job={job} scope={scope} />
-      )}
-      <details open={state === "queued" || state === "blocked"}>
-        <summary>Job activity</summary>
-        <ol>
-          {events.map(([name, date], i) => (
-            <li key={name}>
-              <Dot status={i === events.length - 1 ? state : "succeeded"} />
-              {name}
-              {date !== null && <small>{stamp(date)}</small>}
-            </li>
-          ))}
-        </ol>
-      </details>
-      {state === "blocked" && (
-        <p>
-          Not picked up: it comes from a fork or asks for a label this VPS does
-          not have.
-        </p>
-      )}
-      {linked && scope && (
-        <Link
-          className="log-link"
-          to={"/runs?project=" + scope.project.id + "&job=" + job.id}
-        >
-          View in runs <ChevronRight size={16} />
-        </Link>
-      )}
-      <a className="log-link" href={job.url} target="_blank" rel="noreferrer">
-        View logs on GitHub <ExternalLink size={16} />
-      </a>
-    </div>
+        {scope && hasOutput(state) && <ActionOutput job={job} scope={scope} />}
+        {state === "skipped" && (
+          <p className="log-note">This job was skipped, so it has no logs.</p>
+        )}
+        {state === "blocked" && (
+          <p>
+            Not picked up: it comes from a fork or asks for a label this VPS
+            does not have.
+          </p>
+        )}
+        <details open={state === "queued" || state === "blocked"}>
+          <summary>Job activity</summary>
+          <ol>
+            {events.map(([name, date], i) => (
+              <li key={name}>
+                <Dot status={i === events.length - 1 ? state : "succeeded"} />
+                {name}
+                {date !== null && <small>{stamp(date)}</small>}
+              </li>
+            ))}
+          </ol>
+        </details>
+      </div>
+    </>
   );
 }
 export function JobDialog({
   scope,
   job,
+  jobs,
   now,
   close,
 }: {
   job: ActionsJob;
+  jobs: ActionsJob[];
   now: number;
   close: () => void;
   scope?: Scope;
@@ -249,19 +339,26 @@ export function JobDialog({
   return (
     <dialog
       ref={ref}
+      className="job-dialog"
       aria-label="Job details"
       onCancel={close}
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="spread dialog-title">
-        <h3>Job details</h3>
-        <button aria-label="Close" onClick={close}>
-          <X size={17} />
-        </button>
-      </div>
-      <Inspector scope={scope} job={job} now={now} linked />
+      <JobPanel
+        scope={scope}
+        job={job}
+        jobs={jobs}
+        now={now}
+        close={close}
+        link={
+          scope && {
+            to: "/runs?project=" + scope.project.id + "&job=" + job.id,
+            text: "View in runs",
+          }
+        }
+      />
     </dialog>
   );
 }

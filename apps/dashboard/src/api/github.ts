@@ -10,6 +10,15 @@ export type Project = {
   sync_status: string | null;
   failure: string | null;
 };
+export type PullRun = {
+  id: number;
+  workflow: string;
+  sha: string;
+  created: number;
+  completed: number | null;
+  /** The different states among its jobs. */
+  states: { status: string; conclusion: string | null; runnable: boolean }[];
+};
 export type Pull = {
   number: number;
   title: string;
@@ -20,6 +29,12 @@ export type Pull = {
   fork: boolean;
   draft: boolean;
   simulated_lanes: string[];
+  // An older API leaves these out, and lists only open pull requests.
+  state?: "open" | "closed";
+  /** Null while open, or until GitHub was asked. */
+  closed?: number | null;
+  merged?: number | null;
+  runs?: PullRun[];
 };
 type Session = {
   cache_id?: string;

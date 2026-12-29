@@ -100,8 +100,10 @@ test("a worker is added with one command and followed until it is online", async
 
   state.extra = { online: true, last_seen: now };
   await expect(page.getByText("Setting up")).toHaveCount(0, { timeout: 8000 });
-  // The main server cannot be removed here.
-  await expect(page.getByRole("button", { name: "Remove" })).toHaveCount(1);
+  // The main server is shown first, and cannot be removed here.
+  await expect(page.getByRole("region", { name: "vps" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove" })).toHaveCount(0);
+  await page.getByRole("button", { name: /^vps-2/ }).click();
   await page.getByRole("button", { name: "Remove" }).click();
   const remove = page.getByRole("dialog", { name: "Remove vps-2" });
   await expect(remove.getByLabel("Command")).toHaveText(

@@ -1,14 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import { WorkersPage } from "./WorkersPage";
 
-async function show(storage: object) {
+const worker = {
+  id: "vps",
+  mode: "active",
+  ready: true,
+  reason: "ready",
+  online: true,
+  last_seen: 1700000000,
+  capabilities: ["linux"],
+  free_mb: 2048,
+  remote: false,
+};
+async function show(storage: object, workers: object[] = [worker]) {
   const replies: [string, unknown][] = [
     ["/session", { login: "sam", csrf: "x", cache_id: "sam" }],
     ["/projects", [{ id: 5, name: "a/b", active: true, role: "viewer" }]],
     ["/storage?project_id=5", { logs: 0, artifacts: 0, ...storage }],
+    ["/workers?project_id=5", workers],
   ];
   vi.stubGlobal("fetch", async (url: string) =>
     Response.json(replies.find(([path]) => url.endsWith(path))?.[1] ?? []),
@@ -49,4 +62,35 @@ it("accepts the answer of an older API", async () => {
   await show({ cache: 0 });
   expect(screen.getByText("0 B")).toBeVisible();
   expect(screen.getAllByText("Not measured yet")).toHaveLength(1);
+});
+
+it("starts with the main server and shows each server's own storage", async () => {
+  const network = { sent: 1024, received: 2048, since: 1700000000 };
+  await show(
+    {
+      logs: 512,
+      cache: 5 * 1024,
+      network,
+      workers: {
+        vps: { cache: 3 * 1024, network },
+        "vps-2": { cache: 2 * 1024, network: null },
+      },
+    },
+    [{ ...worker, id: "vps-2", remote: true, free_mb: 4096 }, worker],
+  );
+  const list = screen.getByRole("group", { name: "Servers" });
+  const [main, extra] = within(list).getAllByRole("button");
+  expect(main).toHaveTextContent("vpsMain server");
+  expect(main).toHaveAttribute("aria-pressed", "true");
+  expect(list).toHaveTextContent("All servers keep 5 KiB of cache for a/b");
+  const storage = () => screen.getByRole("region", { name: "Project storage" });
+  expect(storage()).toHaveTextContent("3 KiB");
+  expect(storage()).toHaveTextContent("512 B");
+  expect(screen.getByText("2 GiB")).toBeVisible();
+  await userEvent.click(extra);
+  expect(storage()).toHaveTextContent("2 KiB");
+  expect(storage()).toHaveTextContent("Not measured yet");
+  // The main server keeps the logs of native pipelines.
+  expect(storage()).not.toHaveTextContent("512 B");
+  expect(screen.getByText("4 GiB")).toBeVisible();
 });

@@ -86,6 +86,20 @@ async function fixture(page: Page) {
       return json({ duplicate: false });
     }
     if (path.endsWith("/actions")) return view([]);
+    if (path === "workers")
+      return json([
+        {
+          id: "vps",
+          mode: "active",
+          ready: true,
+          reason: "ready",
+          online: true,
+          capabilities: ["linux"],
+          free_mb: 9000,
+          last_seen: now,
+          remote: false,
+        },
+      ]);
     if (path === "storage")
       return json({
         logs: 0,
@@ -161,15 +175,21 @@ test("job details show a spinner and open the same job in Runs", async ({
   await dialog.getByRole("link", { name: "View in runs" }).click();
   await expect(page).toHaveURL(/\/runs\?project=1&job=25$/);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  const chosen = page.locator('.job-line [aria-pressed="true"]');
+  const chosen = page.locator('button.flow-stage[aria-pressed="true"]');
   await expect(chosen).toContainText("Job 25");
   await expect(chosen).toBeInViewport();
-  await expect(page.locator(".inspector h2")).toHaveText("Job 25");
+  await expect(
+    page
+      .getByRole("complementary", { name: "Job details" })
+      .getByRole("heading", { name: "Job 25" }),
+  ).toBeVisible();
   await capture(page, "view-in-runs");
-  await page.getByRole("button", { name: /^Job 24/ }).click();
-  await expect(page).toHaveURL(/job=24$/);
   await page.reload();
-  await expect(page.locator(".inspector h2")).toHaveText("Job 24");
+  await expect(chosen).toContainText("Job 25");
+  await page.getByRole("button", { name: "All jobs" }).click();
+  await page.getByRole("button", { name: /^Job 24/ }).click();
+  await expect(page).toHaveURL(/actions=124$/);
+  await expect(page.getByText("No step selected")).toBeVisible();
   await page.goto("/runs?project=1&job=999");
   await expect(page.getByRole("alert")).toContainText(
     "no longer in the recent",
@@ -282,7 +302,8 @@ test("the repository menu fits every layout and is never cut off", async ({
       // Nothing on the page covers its far corner.
       expect(
         await page.evaluate(
-          ([x, y]) => !!document.elementFromPoint(x, y)?.closest(".repo-menu"),
+          ([x, y]) =>
+            !!document.elementFromPoint(x, y)?.closest(".select-menu"),
           [box.x + box.width - 25, box.y + box.height - 25],
         ),
       ).toBe(true);

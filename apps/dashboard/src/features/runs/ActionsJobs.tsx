@@ -1,20 +1,22 @@
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Search, GitBranch, ChevronRight, ExternalLink } from "lucide-react";
+import {
+  Search,
+  GitBranch,
+  ChevronRight,
+  ExternalLink,
+  ListFilter,
+} from "lucide-react";
+import { Select } from "../../components/Select";
 import { Terrain } from "../../components/Terrain";
 import { duration, elapsed, useNow } from "./timing";
-import {
-  Dot,
-  Performance,
-  Spotlight,
-  Inspector,
-  JobDialog,
-} from "./JobActivity";
+import { Dot, Performance, Spotlight, JobDialog } from "./JobActivity";
 import { Badge } from "../../components/ProjectPage";
 import {
   failures,
   jobStatus,
   stamp,
+  statusName,
   type ActionsJob,
   type ActionsView,
   type Scope,
@@ -24,30 +26,19 @@ export function ActionsJobs({
   scope,
   data,
   overview = false,
-  split = false,
-  pick,
+  open,
 }: {
   data: ActionsView;
   scope?: Scope;
   overview?: boolean;
-  split?: boolean;
-  /** Set when the page's address holds the selected job. */
-  pick?: { id: number | null; set: (id: number | null) => void };
+  /** Open a job somewhere else instead of in a dialog. */
+  open?: (job: ActionsJob) => void;
 }) {
   const { jobs } = data;
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
-  const [local, setLocal] = useState<number | null>(null);
-  const picked = pick ? pick.id : local;
-  const setPicked = pick ? pick.set : setLocal;
+  const [picked, setPicked] = useState<number | null>(null);
   const now = useNow(jobs.some((j) => jobStatus(j) === "running"));
-  const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (split && picked)
-      list.current
-        ?.querySelector('[aria-pressed="true"]')
-        ?.scrollIntoView?.({ block: "nearest" });
-  }, [split, picked]);
   const statuses = [...new Set(jobs.map(jobStatus))];
   const shown = jobs.filter(
     (j) =>
@@ -56,12 +47,8 @@ export function ActionsJobs({
         v.toLowerCase().includes(search.trim().toLowerCase()),
       ),
   );
-  const selected = split
-    ? (shown.find((j) => j.id === picked) ?? shown[0])
-    : jobs.find((j) => j.id === picked);
-  function inspect(job: ActionsJob) {
-    setPicked(job.id);
-  }
+  const selected = jobs.find((j) => j.id === picked);
+  const inspect = open ?? ((job: ActionsJob) => setPicked(job.id));
   return (
     <div className="activity" role="region" aria-label="GitHub Actions jobs">
       {data.failure && (
@@ -131,7 +118,7 @@ export function ActionsJobs({
           )}
           <div className="job-tools">
             <h2>
-              {overview ? "Recent jobs" : "GitHub Actions"}{" "}
+              {overview ? "Recent jobs" : "All jobs"}{" "}
               <small>{shown.length}</small>
             </h2>
             <label>
@@ -144,26 +131,27 @@ export function ActionsJobs({
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>
-            <select
-              aria-label="Job status"
+            <Select
+              label="Job status"
+              className="status-select"
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            >
-              <option value="">All statuses</option>
-              {[...new Set([...statuses, ...(filter ? [filter] : [])])].map(
-                (s) => (
-                  <option key={s} value={s}>
-                    {s.replaceAll("_", " ")}
-                  </option>
+              onSelect={setFilter}
+              options={[
+                {
+                  value: "",
+                  label: "All statuses",
+                  mark: <ListFilter size={16} />,
+                },
+                ...[...new Set([...statuses, ...(filter ? [filter] : [])])].map(
+                  (s) => ({
+                    value: s,
+                    label: statusName(s),
+                    mark: <Dot status={s} />,
+                  }),
                 ),
-              )}
-            </select>
+              ]}
+            />
           </div>
-          {split && picked !== null && !jobs.some((j) => j.id === picked) && (
-            <p role="alert">
-              That job is no longer in the recent list. Select another job.
-            </p>
-          )}
           {!shown.length ? (
             <div className="empty">
               <h3>No matching jobs</h3>
@@ -177,19 +165,14 @@ export function ActionsJobs({
               </button>
             </div>
           ) : (
-            <div className={split ? "job-board split" : "job-board"}>
-              <div className="job-list" ref={list}>
+            <div className="job-board">
+              <div className="job-list">
                 {shown.map((job) => {
                   const state = jobStatus(job),
                     time = elapsed(job, now);
                   return (
                     <div className="job-line" key={job.id}>
-                      <button
-                        aria-pressed={
-                          split ? job.id === selected?.id : undefined
-                        }
-                        onClick={() => inspect(job)}
-                      >
+                      <button onClick={() => inspect(job)}>
                         <Dot status={state} />
                         <span
                           className="job-title"
@@ -199,67 +182,53 @@ export function ActionsJobs({
                         >
                           <strong>{job.name}</strong>
                           <small>
-                            {job.workflow} ·{" "}
-                            {split ? job.branch : job.sha.slice(0, 8)}
+                            {job.workflow} · {job.sha.slice(0, 8)}
                           </small>
-                          {!split && state === "blocked" && (
+                          {state === "blocked" && (
                             <small>
                               Not picked up: fork or unsupported runner labels.
                             </small>
                           )}
                         </span>
-                        {!split && (
-                          <span className="branch" title={job.branch}>
-                            <GitBranch size={14} />
-                            <span>{job.branch}</span>
-                          </span>
-                        )}
+                        <span className="branch" title={job.branch}>
+                          <GitBranch size={14} />
+                          <span>{job.branch}</span>
+                        </span>
                         <Badge status={state} />
                         <code>{time === null ? "—" : duration(time)}</code>
-                        {!split && (
-                          <small title={stamp(job.created)}>
-                            {new Date(job.created * 1000).toLocaleString(
-                              undefined,
-                              {
-                                month: "short",
-                                day: "numeric",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              },
-                            )}
-                          </small>
-                        )}
+                        <small title={stamp(job.created)}>
+                          {new Date(job.created * 1000).toLocaleString(
+                            undefined,
+                            {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            },
+                          )}
+                        </small>
                       </button>
-                      {!split && (
-                        <a
-                          href={job.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          title="Logs on GitHub"
-                          aria-label={job.name + " logs on GitHub"}
-                        >
-                          <ExternalLink size={15} />
-                        </a>
-                      )}
+                      <a
+                        href={job.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Logs on GitHub"
+                        aria-label={job.name + " logs on GitHub"}
+                      >
+                        <ExternalLink size={15} />
+                      </a>
                     </div>
                   );
                 })}
               </div>
-              {split && selected && (
-                <Inspector
-                  scope={scope}
-                  key={selected.id}
-                  job={selected}
-                  now={now}
-                />
-              )}
             </div>
           )}
-          {!split && selected && (
+          {selected && (
             <JobDialog
               scope={scope}
               key={selected.id}
               job={selected}
+              jobs={jobs}
               now={now}
               close={() => setPicked(null)}
             />

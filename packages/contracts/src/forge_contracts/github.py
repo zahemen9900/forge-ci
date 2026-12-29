@@ -31,6 +31,23 @@ class ProjectInfo(BaseModel):
     failure: str | None
 
 
+class RunState(BaseModel):
+    status: str
+    conclusion: str | None
+    runnable: bool
+
+
+class PullRun(BaseModel):
+    """One Actions run. `states` holds the different states among its jobs."""
+
+    id: int
+    workflow: str
+    sha: str
+    created: int
+    completed: int | None
+    states: list[RunState]
+
+
 class PullInfo(BaseModel):
     number: int
     title: str
@@ -43,6 +60,10 @@ class PullInfo(BaseModel):
     fork: bool
     executed_sha: None = None
     simulated_lanes: list[str]
+    # Null while open, and for a closed one until GitHub has been asked.
+    closed: int | None = None
+    merged: int | None = None
+    runs: list[PullRun] = []
 
 
 class KeyRequest(BaseModel, extra="forbid"):

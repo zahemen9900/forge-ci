@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Circle, Copy, LoaderCircle, X } from "lucide-react";
 import type { Worker } from "../../api/ci";
-import "../../styles/activity.css";
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 // The same characters that the command accepts, without those a shell would change.

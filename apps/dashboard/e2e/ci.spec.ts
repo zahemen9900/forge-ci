@@ -321,11 +321,12 @@ test("run lifecycle, stream resume, paginated history, worker controls and proje
   await button("Switch to light theme").click();
   await capture(page, "workers");
   await button("Pause").first().click();
-  await expect(page.getByText("Paused")).toBeVisible();
-  await button("Drain").first().click();
-  await expect(page.getByText("Draining")).toHaveCount(2);
-  await button("Resume").first().click();
-  await expect(page.getByText("Active")).toBeVisible();
+  const server = page.getByRole("region", { name: "linux-01" });
+  await expect(server.getByText("Paused")).toBeVisible();
+  await button("Drain").click();
+  await expect(server.getByText("Draining")).toBeVisible();
+  await button("Resume").click();
+  await expect(server.getByText("Active")).toBeVisible();
   await page.getByRole("link", { name: /Unit tests/ }).click();
   await button("Cancel run").click();
   await button("Retry run").click();
@@ -356,7 +357,7 @@ test("run lifecycle, stream resume, paginated history, worker controls and proje
   );
   await expect(button("Cancel run")).toHaveCount(0);
   await page.goto("/workers?project=12");
-  await expect(page.getByText("linux-01")).toBeVisible();
+  await expect(page.getByRole("region", { name: "linux-01" })).toBeVisible();
   await expect(button("Pause")).toHaveCount(0);
   await expect(button("Resume")).toHaveCount(0);
   await expect(button("Drain")).toHaveCount(0);
@@ -411,7 +412,7 @@ test("Actions steps expand inline and collapse back to the job log", async ({
       },
     });
   });
-  await page.goto("/runs?project=11");
+  await page.goto("/runs?project=11&job=1");
   const setup = page.getByRole("button", { name: /Set up job/ });
   await setup.click();
   await expect(setup).toHaveAttribute("aria-expanded", "true");
@@ -427,6 +428,94 @@ test("Actions steps expand inline and collapse back to the job log", async ({
   await expect(checkout.locator("+ div pre")).toHaveText("Output for 2");
   await checkout.click();
   await expect(page.getByText("Full job output")).toBeVisible();
+});
+
+test("workflows open as a graph, and a run fills the page", async ({
+  page,
+}) => {
+  await fixture(page);
+  const now = Math.floor(Date.now() / 1000);
+  const job = (
+    id: number,
+    run: number,
+    name: string,
+    start: number,
+    end: number | null,
+  ) => ({
+    id,
+    run_id: run,
+    name,
+    workflow: "CI",
+    event: "push",
+    sha,
+    branch: "main",
+    created: start,
+    started: start,
+    completed: end,
+    status: end ? "completed" : "in_progress",
+    conclusion: end ? "success" : null,
+    runnable: true,
+    url: `https://github.com/acme/retrieval/actions/runs/${run}/job/${id}`,
+  });
+  const old = now - 5000;
+  const jobs = [
+    job(22, 2, "Test", now - 20, null),
+    job(21, 2, "Build", now - 80, now - 20),
+    job(13, 1, "Deploy", old + 660, old + 670),
+    job(12, 1, "Test", old + 60, old + 660),
+    job(11, 1, "Build", old, old + 60),
+  ];
+  await page.route("**/projects/11/actions", (route) =>
+    route.fulfill({
+      json: { enabled: true, runs_on: ["self-hosted"], failure: null, jobs },
+    }),
+  );
+  await page.route("**/projects/11/actions/*", (route) =>
+    route.fulfill({
+      json: { steps: [], logs: "Done", log_state: "available" },
+    }),
+  );
+  const stage = (name: RegExp) =>
+    page.locator("button.flow-stage").and(page.getByRole("button", { name }));
+  await page.goto("/runs?project=11");
+  await expect(page.getByRole("heading", { name: /All jobs/ })).toBeVisible();
+  await page.getByRole("button", { name: /^CI 2 runs/ }).click();
+  await expect(stage(/^Build, succeeded/)).toBeEnabled();
+  await expect(stage(/^Test, running.*About 9m/)).toBeEnabled();
+  // Only the last successful run says that this one is still to come.
+  await expect(stage(/^Deploy, waiting/)).toBeDisabled();
+  await expect(page.locator(".react-flow__edge")).toHaveCount(3);
+
+  const view = page.locator(".react-flow__viewport");
+  const before = await view.getAttribute("style");
+  await page.getByRole("button", { name: "Zoom In" }).click();
+  await expect(view).not.toHaveAttribute("style", before!);
+
+  const details = page.getByRole("complementary", { name: "Job details" });
+  await stage(/^Build/).click();
+  await expect(details.getByRole("heading", { name: "Build" })).toBeVisible();
+  await page.getByRole("button", { name: "Open run" }).click();
+  await expect(details.getByText("No step selected")).toBeVisible();
+  await expect(page.getByLabel("Run details")).toContainText("1 of 3");
+  await capture(page, "run");
+  await stage(/^Test/).click();
+  await expect(details).toContainText("ETA");
+  await expect(
+    details.getByRole("link", { name: "View logs on GitHub" }),
+  ).toHaveAttribute("href", jobs[0].url);
+  await expect(page).toHaveURL(/actions=2&job=22/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture(page, "narrow-run");
+  await page.getByRole("button", { name: "CI", exact: true }).click();
+  await page.getByRole("button", { name: "Close workflow" }).click();
+  await expect(page.getByRole("heading", { name: /All jobs/ })).toBeVisible();
+
+  await page.goto("/?project=11");
+  await page.locator(".job-line button").last().click();
+  const dialog = page.getByRole("dialog", { name: "Job details" });
+  await expect(dialog).toContainText("Total time1m 0s");
+  await dialog.getByRole("link", { name: "View in runs" }).click();
+  await expect(details.getByRole("heading", { name: "Build" })).toBeVisible();
 });
 
 test("server details refresh for admins and stay private for viewers", async ({
