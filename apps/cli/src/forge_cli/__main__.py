@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import signal
@@ -26,6 +27,7 @@ from typing import Any
 import httpx
 
 from . import host, ui, wizard, workers
+from . import update as updates
 from .github import Setup, exchange, sign_in
 from .ssh import INSTALLED, Disconnected, Failure, Server
 
@@ -33,6 +35,7 @@ INSTALL_URL = re.compile(r"https://github[.]com/apps/[A-Za-z0-9_-]+/installation
 REMOTE = files("forge_cli") / "remote"
 STAGE = ".cache/forge-ci-install"
 DASHBOARD_PORT = 8421
+MAIN = "Main VPS"
 LISTED = 20
 PLAN = """This will
   - install rootless Docker, updating an existing package only if Docker requires it
@@ -89,10 +92,16 @@ def check(server: Server, options: list[str]) -> dict[str, str]:
     return found
 
 
+def checkout() -> Path | None:
+    """The source folder, when the command runs from one."""
+    source = Path(__file__).resolve().parents[4]
+    found = (source / "pyproject.toml").is_file() and (source / "uv.lock").is_file()
+    return source if found else None
+
+
 def wheel() -> tuple[str, bytes]:
     """Send the code that is running here, so both ends always match."""
-    source = Path(__file__).resolve().parents[4]
-    if (source / "pyproject.toml").is_file() and (source / "uv.lock").is_file():
+    if source := checkout():
         folder = source / "dist"
         subprocess.run(
             ["uv", "build", "-q", "--wheel", "--out-dir", str(folder)], cwd=source, check=True
@@ -222,9 +231,7 @@ def deploy(server: Server, options: list[str]) -> bool:
     send(server, options)
     server.save()
     if workers.load(server):
-        print(
-            "\nYour extra workers still run their old version. Upgrade them: forge workers upgrade"
-        )
+        print("\nYour extra workers still run their old version. Update them: forge update")
     probe = "test -e /etc/forge-ci/github.env && echo yes || echo no"
     return server.sudo("sh", "-c", probe).strip() == "yes"
 
@@ -258,6 +265,8 @@ def setup(args: argparse.Namespace) -> None:
         if not ui.yes("Connect GitHub now?"):
             ui.note("Run this when you are ready: forge github")
             return
+    else:
+        connections(server)
     if not connected or ui.yes("Connect another account or change repositories?", default=False):
         github(argparse.Namespace(name=None, organization=None, admin=None, public_url=None))
     ui.title("Dashboard")
@@ -265,6 +274,24 @@ def setup(args: argparse.Namespace) -> None:
         tunnel(argparse.Namespace(local_port=None, no_browser=False))
     else:
         ui.note("Open it any time: forge open")
+
+
+def connections(server: Server) -> None:
+    """Show which GitHub accounts can run jobs. A problem here must not stop setup."""
+    try:
+        apps = json.loads(server.sudo("bash", INSTALLED, "admin", "accounts"))["apps"]
+    except (Failure, json.JSONDecodeError):
+        ui.note("Could not read the connected accounts.")
+        return
+    # One app can serve several approved accounts. Any other app serves the account that owns it.
+    names = [name for app in apps for name in app.get("approved", [app["account"]]) if name]
+    if not names:
+        ui.note("No account is approved yet.")
+        return
+    ui.note("Connected accounts")
+    for name in dict.fromkeys(names):
+        ui.good(name)
+    print()
 
 
 def home(args: argparse.Namespace) -> None:
@@ -282,7 +309,8 @@ def home(args: argparse.Namespace) -> None:
         ("forge github", "Connect an account or change repositories"),
         ("forge repos", "Refresh the enabled repositories"),
         ("forge workers", "Add another VPS, so jobs run in parallel"),
-        ("forge setup", "Upgrade, change the limits or use another VPS"),
+        ("forge update", "Update this computer and your servers"),
+        ("forge setup", "Change the limits or use another VPS"),
         ("forge --help", "Everything else"),
     ):
         print(f"  {ui.paint(command.ljust(14), ui.ACCENT)}  {text}")
@@ -327,11 +355,11 @@ def github(args: argparse.Namespace) -> None:
         saved = json.loads(server.sudo("bash", INSTALLED, "admin", "accounts"))
     except (Failure, json.JSONDecodeError) as exc:
         raise Failure(
-            "Could not read GitHub connections. Check SSH and run forge setup to upgrade."
+            "Could not read GitHub connections. Check SSH, then run: forge update"
         ) from exc
     # An older VPS would use every installation of an app that anyone can install.
     if not saved.get("approvals"):
-        raise Failure("Forge CI on your VPS is older than this command. Run: forge setup")
+        raise Failure("Forge CI on your VPS is older than this command. Run: forge update")
     if saved["apps"] and public:
         raise Failure("Use forge public-url to change the dashboard address for your existing app.")
     if sys.stdin.isatty() and not (args.organization or args.admin):
@@ -597,6 +625,83 @@ def upgrade_workers(args: argparse.Namespace) -> None:
         ui.good(f"{name} is up to date")
 
 
+def update(args: argparse.Namespace) -> None:
+    """Update this computer, then the main VPS, then the extra workers."""
+    folder = checkout()
+    if not args.servers_only:
+        ui.title("This computer")
+        if folder:
+            ui.note(f"This command runs from {folder}, so update that folder yourself.")
+        elif updates.computer():
+            # This process still holds the old code. Every later version must accept these words.
+            words = ["update", "--servers-only", *(["--yes"] if args.yes else [])]
+            # -P keeps Python files in the current folder out of it.
+            os.execv(sys.executable, [sys.executable, "-P", "-m", "forge_cli", *words])  # nosec B606
+    try:
+        main = Server.load()
+    except Failure as exc:
+        ui.note(str(exc))
+        return
+    require_build()
+    old, failed = outdated(main, always=folder is not None)
+    if not old and not failed:
+        return
+    if old:
+        names = ", ".join(old)
+        question = f"Update {names}? Jobs that are running there will be stopped."
+        if not args.yes and not (sys.stdin.isatty() and ui.yes(question)):
+            raise Failure("  Your servers keep their version. Continue any time: forge update")
+    for name, server in old.items():
+        ui.title(name)
+        # Without sizes, the installer keeps the limits in use.
+        send(server, [] if server is main else [workers.ROLE])
+        ui.good(f"{name} runs {updates.version()}")
+    if MAIN in old:
+        saved = workers.load(main)
+        for name in (w["id"] for w in workers.listed(main) if w["id"] not in saved):
+            ui.bad(f"{name}: this computer has no login for it. Add it again: forge workers add")
+            failed.append(name)
+    if failed:
+        raise Failure(f"  Not updated: {', '.join(failed)}")
+
+
+def outdated(main: Server, always: bool) -> tuple[dict[str, Server], list[str]]:
+    """Show what every server runs. Return those to update, and those that cannot be.
+
+    The main VPS comes first, because it accepts older workers but not newer ones.
+    """
+    ui.title("Your servers")
+    new = updates.version()
+    old: dict[str, Server] = {}
+    failed = []
+    for name, server in {MAIN: main, **workers.load(main)}.items():
+        try:
+            found, running = updates.installed(server, server is main)
+        except Disconnected:
+            if server is main:
+                raise
+            ui.bad(f"{name}: could not connect to {server.target}")
+            failed.append(name)
+            continue
+        if not found:
+            if server is main:
+                raise Failure(f"Forge CI is not installed on {server.target}. Run: forge setup")
+            ui.bad(f"{name}: Forge CI is not installed there. Add it again: forge workers add")
+            failed.append(name)
+        elif updates.newer(found, new):
+            raise Failure(
+                f"{name} runs {found}, which is newer than this command, {new}. "
+                "Update this computer first: forge update"
+            )
+        elif found == new and running and not always:
+            ui.good(f"{name} is up to date, {new}")
+        else:
+            state = "" if running else ", not running"
+            print(f"  {ui.glyph('•', '-')} {name}  {found}{state} {ui.glyph('→', '->')} {new}")
+            old[name] = server
+    return old, failed
+
+
 def remove_worker(args: argparse.Namespace) -> None:
     main = Server.load()
     server = workers.load(main).get(args.name)
@@ -665,6 +770,10 @@ def main() -> None:
         p.add_argument("target", help="user@host or an SSH host alias")
         login_options(p)
         p.set_defaults(run=connect)
+    p = commands.add_parser("update", help="Update this computer and all your servers")
+    p.add_argument("--servers-only", action="store_true", help="keep the version on this computer")
+    p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    p.set_defaults(run=update)
     p = commands.add_parser("workers", help="Show, add or remove extra VPSes that run jobs")
     p.set_defaults(run=extra_workers)
     actions = p.add_subparsers(dest="action")

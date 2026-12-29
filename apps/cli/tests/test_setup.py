@@ -1,4 +1,5 @@
 import argparse
+import json
 import re
 import socket
 import sys
@@ -176,6 +177,55 @@ def test_plain_forge_sets_up_a_server_once(monkeypatch, capsys, home):
     # The next plain `forge` must not start another installation.
     cli.main()
     assert "forge open" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("saved", "shown"),
+    [
+        (
+            {
+                "owner": "sam",
+                "apps": [
+                    {"account": "acme", "url": "x"},
+                    {"account": "sam", "url": "x", "approved": ["sam", "globex"]},
+                ],
+            },
+            ["Connected accounts", "acme", "sam", "globex"],
+        ),
+        (
+            {"owner": "sam", "apps": [{"account": "sam", "approved": []}]},
+            ["No account is approved"],
+        ),
+        (None, ["Could not read"]),
+    ],
+)
+def test_setup_shows_the_connected_accounts_before_it_asks(monkeypatch, capsys, saved, shown):
+    def sudo(self, *command, **_):
+        assert command[-2:] == ("admin", "accounts")
+        if saved is None:
+            raise Failure("Traceback")
+        return json.dumps(saved)
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(wizard, "server", lambda _: Server("me@vps"))
+    monkeypatch.setattr(wizard, "limits", lambda _: ({"installed": "yes"}, []))
+    monkeypatch.setattr(cli, "deploy", lambda *_: True)
+    monkeypatch.setattr(Server, "sudo", sudo)
+    seen = []
+
+    def reply(prompt=""):
+        if "Connect another account" in prompt:
+            seen.append(capsys.readouterr().out)
+        return "y" if "Start?" in prompt else "n"
+
+    monkeypatch.setattr("builtins.input", reply)
+    monkeypatch.setattr("sys.argv", ["forge", "setup"])
+    cli.main()
+    lines = seen[0].split("GitHub", 1)[1].splitlines()
+    places = [next(n for n, line in enumerate(lines) if text in line) for text in shown]
+    assert places == sorted(places)
+    assert sum("sam" in line for line in lines) <= 1
+    assert "Traceback" not in seen[0]
 
 
 def test_a_failed_installation_shows_its_last_messages(monkeypatch, capsys, home):

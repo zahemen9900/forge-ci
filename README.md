@@ -27,7 +27,13 @@ Use Linux, or WSL on Windows, with [uv](https://docs.astral.sh/uv/getting-starte
 uv tool install --python 3.12 forge-ci
 ```
 
-To upgrade later, run `uv tool upgrade forge-ci`, then `forge setup` to bring the VPS to the same version.
+To update later:
+
+```sh
+forge update
+```
+
+It upgrades the command with uv, then brings your VPS and any [extra workers](#add-another-vps) to the same version. It keeps your limits, skips servers that are up to date and asks before it stops a running job. Version 0.1.3 and older do not have it yet, so run `uv tool upgrade forge-ci` once first.
 
 ## Set it up
 
@@ -37,7 +43,7 @@ forge
 
 It asks how you log in to your VPS, shows what CI would be allowed to use, installs after you agree, connects GitHub in your browser and opens the dashboard. Paste an address or your whole `ssh` command. Run `forge` again to see the commands you need day to day.
 
-To connect GitHub, pick your personal account or an organization on GitHub's own page, select private repositories, then confirm in the terminal. You never type a name. Run `forge github` to add another account later. Existing connections keep working. For an older installation, upgrade the CLI and VPS together with `forge setup` first. Read about [who can install the app](https://github.com/zahemen9900/forge-ci/blob/main/docs/security.md#the-app-is-public).
+To connect GitHub, pick your personal account or an organization on GitHub's own page, select private repositories, then confirm in the terminal. You never type a name. Run `forge github` to add another account later. Existing connections keep working. For an older installation, run `forge update` first. Read about [who can install the app](https://github.com/zahemen9900/forge-ci/blob/main/docs/security.md#the-app-is-public).
 
 Then change one line in a workflow:
 
@@ -54,7 +60,8 @@ Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm
 | Command | What it does |
 |---|---|
 | `forge open` | Open the dashboard on your computer |
-| `forge setup` | Go through setup again to upgrade, change limits or use another VPS |
+| `forge update` | Update the command, your VPS and extra workers to the newest version |
+| `forge setup` | Go through setup again to change limits or use another VPS |
 | `forge github` | Pick a personal account or organization on GitHub and select repositories |
 | `forge repos` | Refresh the list after you change the app's repositories on GitHub |
 | `forge workers` | Show, [add or remove extra VPSes](#add-another-vps) |
@@ -79,7 +86,7 @@ Every worker takes jobs from all enabled repositories. Nothing changes in your w
 | Command | What it does |
 |---|---|
 | `forge workers` | Show every worker and whether it is online |
-| `forge workers upgrade` | Bring them to the version of your command. Do this after `forge setup`. |
+| `forge workers upgrade` | Bring them to the version of your command. `forge update` does this too. |
 | `forge workers remove NAME` | Stop new jobs there and uninstall it. Works for a VPS that is gone too. |
 
 Each worker has its own caches, so the first job of a repository on a new worker is slower. Read about [what the connection allows](https://github.com/zahemen9900/forge-ci/blob/main/docs/security.md#extra-workers).

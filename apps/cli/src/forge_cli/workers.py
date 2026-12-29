@@ -78,7 +78,7 @@ def listed(main: Server) -> list[dict[str, Any]]:
     except Failure as exc:
         if "unknown admin command" in str(exc):
             raise Failure(
-                "Forge CI on your main VPS is older than this command. Run: forge setup"
+                "Forge CI on your main VPS is older than this command. Run: forge update"
             ) from None
         raise
     return found

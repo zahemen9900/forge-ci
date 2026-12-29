@@ -115,7 +115,7 @@ def test_a_refused_connection_installs_and_saves_nothing(servers, monkeypatch):
 
 def test_an_older_main_vps_stops_before_any_change(servers, monkeypatch):
     servers.old = True
-    with pytest.raises(SystemExit, match="forge setup"):
+    with pytest.raises(SystemExit, match="forge update"):
         forge(monkeypatch, *ADD)
     assert len(servers.calls) == 1
 
