@@ -49,6 +49,25 @@ def identify(req: Request, db: Connection) -> ActionsWorker:
     raise HTTPException(401)
 
 
+@router.post(PREFIX + "/boot")
+def boot(request: Request) -> dict[str, bool]:
+    """Close any runner rows orphaned by a previous process of this serial worker."""
+    engine = request.app.state.engine
+    with engine.connect() as db:
+        identify(request, db)
+    with transaction(engine) as db:
+        w = identify(request, db)
+        now = int(time.time())
+        orphaned = db.execute(
+            text("""UPDATE runners SET status='infrastructure_error',ended=:now
+            WHERE worker=:id AND ended IS NULL"""),
+            dict(id=w.id, now=now),
+        ).rowcount
+    if orphaned:
+        request.app.state.wake_actions(1.05)
+    return OK
+
+
 @router.post(PREFIX + "/poll")
 def poll(request: Request, body: Registration) -> RunnerPoll:
     engine = request.app.state.engine

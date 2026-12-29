@@ -50,6 +50,21 @@ def register(request: Request, body: Registration) -> Row:
         return one(db, "SELECT mode FROM workers WHERE id=:id AND project=:p", id=w.id, p=p.id)
 
 
+@router.post("/boot")
+def boot(request: Request) -> dict[str, bool]:
+    """Settle any open attempts orphaned by a previous process of this serial worker."""
+    w, _ = identify(request)
+    with transaction(request.app.state.engine) as db:
+        for a in rows(
+            db,
+            """SELECT attempts.*,run_id FROM attempts JOIN jobs ON jobs.id=job
+            WHERE attempts.worker=:w AND ended IS NULL""",
+            w=w.id,
+        ):
+            settle(db, a, "infrastructure_error")
+    return OK
+
+
 @router.post("/claim", response_model=None)
 def claim(request: Request) -> Row | Response:
     w, p = identify(request)

@@ -648,3 +648,70 @@ def test_a_finished_job_reports_its_traffic(monkeypatch: pytest.MonkeyPatch) -> 
     assert host.usage.traffic == {"a" * 32: (900, 70)}
     # Its cache may have changed.
     assert host.usage.due == 0
+
+
+def test_sigterm_stops_container_gracefully_and_finishes_lease() -> None:
+    events: list[str] = []
+
+    class StoppingHost(Host):
+        def github(self, name: str, project: int, config: str, write: Write, check: Check) -> int:
+            events.append("github")
+            raise SystemExit(0)
+
+        def stop_running(self) -> None:
+            events.append("stop_running")
+
+        def cleanup(self) -> None:
+            events.append("cleanup")
+            super().cleanup()
+
+    host = StoppingHost()
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        calls.append((req.url.path, json.loads(req.content)))
+        if req.url.path.endswith("/poll"):
+            return httpx.Response(200, json=dict(mode="active", runner=GRANT))
+        return httpx.Response(200, json=dict(ok=True, cancel=False))
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle), base_url="https://test") as client,
+        pytest.raises(SystemExit),
+    ):
+        Runner(client, host).once()
+    assert events == ["github", "stop_running", "cleanup"]
+    assert calls[-1] == (
+        f"/internal/v1/runners/{'a' * 32}/finish",
+        {"status": "infrastructure_error"},
+    )
+
+
+def test_docker_stop_running_sends_graceful_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = Docker()
+    host.verified = True
+    cid = "b" * 64
+    monkeypatch.setattr(Docker, "owned", lambda _: [cid])
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    host.stop_running(timeout=12)
+    assert len(seen) == 1
+    assert seen[0][-3:] == ["stop", "--time=12", cid]
+
+
+def test_boot_runs_once_and_ignores_older_api_404() -> None:
+    paths: list[str] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        paths.append(req.url.path)
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handle), base_url="https://test") as client:
+        runner = Runner(client, Host())
+        runner.boot()
+        runner.boot()
+    assert paths == ["/internal/v1/runners/boot"]
