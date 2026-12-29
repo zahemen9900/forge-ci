@@ -6,7 +6,7 @@ import sys
 import pytest
 from forge_cli import __main__ as cli
 from forge_cli import update, workers
-from forge_cli.ssh import Disconnected, Failure, Server
+from forge_cli.ssh import Disconnected, Failure, Server, Stopped
 
 MAIN, EXTRA = Server("me@main"), Server("me@extra")
 NEW = "0.2.0"
@@ -25,11 +25,14 @@ def fleet(monkeypatch):
     class State:
         versions = {"me@main": "0.1.0", "me@extra": "0.1.0"}
         stopped: set = set()
+        failing: dict = {}
+        busy: set = set()
         listed = ["vps-2"]
         sent: list = []
 
     state = State()
     state.versions, state.stopped, state.sent = dict(State.versions), set(), []
+    state.failing, state.busy = {}, set()
 
     def installed(server, main):
         found = state.versions[server.target]
@@ -39,7 +42,11 @@ def fleet(monkeypatch):
 
     def send(server, options):
         state.sent.append((server.target, options))
-        state.versions[server.target] = NEW
+        if server.target in state.failing:
+            raise state.failing[server.target]
+        if server.target not in state.busy:
+            state.versions[server.target] = NEW
+            state.stopped.discard(server.target)
 
     monkeypatch.setattr(update, "installed", installed)
     monkeypatch.setattr(update, "version", lambda: NEW)
@@ -104,9 +111,46 @@ def test_a_lost_worker_does_not_hold_up_the_others(fleet, monkeypatch):
 
 def test_a_worker_without_a_login_here_is_named(fleet, monkeypatch):
     fleet.listed = ["vps-2", "vps-3"]
-    with pytest.raises(SystemExit, match="Not updated: vps-3"):
-        forge(monkeypatch, "--yes")
+    # The second time, everything that this computer can reach is up to date.
+    for _ in range(2):
+        with pytest.raises(SystemExit, match="Not updated: vps-3"):
+            forge(monkeypatch, "--yes")
     assert len(fleet.sent) == 2
+
+
+@pytest.fixture
+def third(fleet):
+    workers.remember(MAIN, "vps-3", Server("me@third"))
+    fleet.versions["me@third"] = "0.1.0"
+    fleet.listed = ["vps-2", "vps-3"]
+    return fleet
+
+
+def test_a_failed_worker_does_not_hold_up_the_others(third, monkeypatch, capsys):
+    third.failing["me@extra"] = Failure("no space left")
+    with pytest.raises(SystemExit, match="Not updated: vps-2"):
+        forge(monkeypatch, "--yes")
+    assert third.versions["me@third"] == NEW
+    assert "no space left" in capsys.readouterr().out
+
+
+def test_ctrl_c_stops_all_of_it(third, monkeypatch):
+    third.failing["me@extra"] = Stopped("Stopped watching.")
+    with pytest.raises(SystemExit, match="Stopped watching"):
+        forge(monkeypatch, "--yes")
+    assert [target for target, _ in third.sent] == ["me@main", "me@extra"]
+
+
+def test_workers_never_get_ahead_of_the_main_vps(third, monkeypatch):
+    third.failing["me@main"] = Failure("no space left")
+    with pytest.raises(SystemExit, match="no space left"):
+        forge(monkeypatch, "--yes")
+    # An older installation was still running, so the VPS showed that one instead.
+    third.failing.clear()
+    third.busy = {"me@main"}
+    with pytest.raises(SystemExit, match="still runs 0.1.0"):
+        forge(monkeypatch, "--yes")
+    assert {target for target, _ in third.sent} == {"me@main"}
 
 
 @pytest.mark.parametrize("target", ["me@main", "me@extra"])
@@ -221,10 +265,28 @@ def test_a_server_reports_its_version(monkeypatch, answer, main, expected):
     assert ("forge-ci-api" in asked[0][-1]) is main
 
 
-def test_the_question_runs_in_a_real_shell(monkeypatch):
+def test_the_question_runs_in_a_real_shell(monkeypatch, tmp_path):
+    """With commands of our own, so it never matters what this computer has installed."""
+
     def run(self, *words):
-        return subprocess.run(words, capture_output=True, check=True, text=True).stdout
+        return subprocess.run(
+            ["/bin/sh", *words[1:]],
+            capture_output=True,
+            check=True,
+            text=True,
+            env={"PATH": str(tmp_path)},
+        ).stdout
+
+    def command(name, body):
+        path = tmp_path / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o755)
 
     monkeypatch.setattr(Server, "run", run)
-    # This computer is not a server, so nothing is installed. That is not an error.
+    # A server without Forge is an answer, not an error.
+    command("ls", "echo missing >&2; exit 2")
+    command("systemctl", "echo inactive; echo inactive; exit 3")
     assert update.installed(MAIN, True) == ("", False)
+    command("ls", "echo /opt/x/site-packages/forge_ci-0.1.3.dist-info")
+    command("systemctl", "echo active; echo active")
+    assert update.installed(MAIN, True) == ("0.1.3", True)

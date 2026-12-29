@@ -29,7 +29,7 @@ import httpx
 from . import host, ui, wizard, workers
 from . import update as updates
 from .github import Setup, exchange, sign_in
-from .ssh import INSTALLED, Disconnected, Failure, Server
+from .ssh import INSTALLED, Disconnected, Failure, Server, Stopped
 
 INSTALL_URL = re.compile(r"https://github[.]com/apps/[A-Za-z0-9_-]+/installations/new")
 REMOTE = files("forge_cli") / "remote"
@@ -175,7 +175,7 @@ def install(server: Server, script: str, options: list[str]) -> None:
         with ui.Progress() as progress:
             follow(server, script, options, progress.line)
     except KeyboardInterrupt:
-        raise Failure("Stopped watching. The VPS keeps installing. Run: forge setup") from None
+        raise Stopped("Stopped watching. The VPS keeps installing. Run: forge setup") from None
 
 
 def follow(
@@ -644,8 +644,6 @@ def update(args: argparse.Namespace) -> None:
         return
     require_build()
     old, failed = outdated(main, always=folder is not None)
-    if not old and not failed:
-        return
     if old:
         names = ", ".join(old)
         question = f"Update {names}? Jobs that are running there will be stopped."
@@ -653,16 +651,30 @@ def update(args: argparse.Namespace) -> None:
             raise Failure("  Your servers keep their version. Continue any time: forge update")
     for name, server in old.items():
         ui.title(name)
-        # Without sizes, the installer keeps the limits in use.
-        send(server, [] if server is main else [workers.ROLE])
-        ui.good(f"{name} runs {updates.version()}")
-    if MAIN in old:
-        saved = workers.load(main)
-        for name in (w["id"] for w in workers.listed(main) if w["id"] not in saved):
-            ui.bad(f"{name}: this computer has no login for it. Add it again: forge workers add")
+        try:
+            renew(name, server, [] if server is main else [workers.ROLE])
+        except Failure as exc:
+            # Workers must not get ahead of the main VPS. Otherwise one does not hold up the next.
+            if server is main or isinstance(exc, Stopped):
+                raise
+            ui.bad(str(exc))
             failed.append(name)
+    saved = workers.load(main)
+    for name in (w["id"] for w in workers.listed(main) if w["id"] not in saved):
+        ui.bad(f"{name}: this computer has no login for it. Add it again: forge workers add")
+        failed.append(name)
     if failed:
         raise Failure(f"  Not updated: {', '.join(failed)}")
+
+
+def renew(name: str, server: Server, options: list[str]) -> None:
+    # Without sizes, the installer keeps the limits in use.
+    send(server, options)
+    # If an older installation was still running, the VPS finished that one instead.
+    found, _ = updates.installed(server, workers.ROLE not in options)
+    if found != updates.version():
+        raise Failure(f"{name} still runs {found or 'nothing'}. Run this again: forge update")
+    ui.good(f"{name} runs {found}")
 
 
 def outdated(main: Server, always: bool) -> tuple[dict[str, Server], list[str]]:
