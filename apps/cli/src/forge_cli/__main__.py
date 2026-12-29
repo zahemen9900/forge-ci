@@ -221,7 +221,7 @@ def deploy(server: Server, options: list[str]) -> bool:
     """Install and remember the server. Return whether GitHub is already connected."""
     send(server, options)
     server.save()
-    if workers.load():
+    if workers.load(server):
         print(
             "\nYour extra workers still run their old version. Upgrade them: forge workers upgrade"
         )

@@ -45,7 +45,8 @@ def home(main: Server) -> str:
 
 
 def load(main: Server) -> dict[str, Server]:
-    return saved().get(home(main), {})
+    found = saved()
+    return found.get(home(main), {}) if found else {}
 
 
 def store(main: Server, servers: dict[str, Server]) -> None:
