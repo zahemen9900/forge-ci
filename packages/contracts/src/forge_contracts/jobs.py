@@ -210,7 +210,8 @@ class UsageReport(Contract):
     """Sent apart from polling, so an older API that refuses it still hands out jobs."""
 
     # Every cache on this worker, so a missing one was removed. Null means not measured.
-    caches: list[CacheSize] | None = Field(default=None, max_length=4096)
+    # A list that is too long would block every report, so allow more than a disk can hold.
+    caches: list[CacheSize] | None = Field(default=None, max_length=100_000)
     runners: list[RunnerTraffic] = Field(default_factory=list, max_length=100)
 
 

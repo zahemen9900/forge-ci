@@ -70,8 +70,12 @@ def servers(monkeypatch):
     )
     monkeypatch.setattr(
         workers,
-        "address",
-        lambda s: ("203.0.113.7", 2222) if s.target == "me@new" else (s.target.split("@")[1], 22),
+        "resolve",
+        lambda s: (
+            dict(hostname="203.0.113.7", port="2222")
+            if s.target == "me@new"
+            else dict(hostname=s.target.split("@")[1], port="22")
+        ),
     )
     Server("me@main").save()
     return state
@@ -176,6 +180,20 @@ def test_logins_belong_to_one_main_vps(servers, monkeypatch):
     workers.forget(other, "vps-2")
     # Another account on the same server still finds them.
     assert workers.load(Server("root@main")) == {"vps-2": Server("me@new")}
+
+
+def test_one_private_address_behind_two_jump_hosts_is_two_servers(monkeypatch, tmp_path):
+    monkeypatch.undo()
+    conf = tmp_path / "ssh_config"
+    conf.write_text(
+        "Host a a-again\n ProxyJump first\nHost b\n ProxyJump second\n"
+        "Host c\n ProxyCommand nc %h %p\nHost *\n HostName 10.0.0.5\n"
+    )
+    ssh = Server.ssh
+    monkeypatch.setattr(Server, "ssh", lambda s, *o: ssh(s, "-F", str(conf), *o))
+    homes = [workers.home(Server(f"me@{name}")) for name in ("a", "b", "c", "d")]
+    assert len(set(homes)) == 4
+    assert workers.home(Server("root@a-again")) == homes[0]
 
 
 def test_the_main_vps_stays_while_it_has_workers(tmp_path):

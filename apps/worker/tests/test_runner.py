@@ -571,6 +571,19 @@ def test_older_api_refuses_a_report_without_stopping_jobs(status: int) -> None:
     )
 
 
+def test_a_worker_with_very_many_caches_can_still_report() -> None:
+    usage = Usage(Path("/nonexistent"))
+    usage.caches = {n: 1 for n in range(1, 20_001)}
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        UsageReport.model_validate_json(req.content)
+        return httpx.Response(200)
+
+    with httpx.Client(transport=httpx.MockTransport(handle), base_url="https://test") as client:
+        usage.report(client)
+    assert usage.sent is usage.caches
+
+
 @pytest.mark.integration
 def test_traffic_is_read_from_the_containers_own_network() -> None:
     """The counters stay readable after the process is gone, and never show the host's."""

@@ -40,8 +40,10 @@ def saved() -> dict[str, dict[str, Server]]:
 
 def home(main: Server) -> str:
     """Two main VPSes can use the same worker names. The user name in the login may change."""
-    host, port = address(main)
-    return f"{host} {port}"
+    found = resolve(main)
+    # Behind different jump hosts, one private address can be two servers.
+    route = (found[key] for key in ("proxyjump", "proxycommand") if key in found)
+    return " ".join([found["hostname"], found.get("port", "22"), *route])
 
 
 def load(main: Server) -> dict[str, Server]:
@@ -82,13 +84,19 @@ def listed(main: Server) -> list[dict[str, Any]]:
     return found
 
 
-def address(server: Server) -> tuple[str, int]:
-    """Where the login really leads. The main VPS does not know this computer's SSH aliases."""
+def resolve(server: Server) -> dict[str, str]:
+    """The SSH settings that this computer uses for a login. This makes no connection."""
     done = subprocess.run(server.ssh("-G"), capture_output=True, check=False)
     pairs = (line.split(" ", 1) for line in done.stdout.decode(errors="replace").splitlines())
     found = {pair[0]: pair[1] for pair in pairs if len(pair) == 2}
     if done.returncode or "hostname" not in found:
         raise Failure(f"Could not read the address of {server.target} from your SSH settings.")
+    return found
+
+
+def address(server: Server) -> tuple[str, int]:
+    """Where the login really leads. The main VPS does not know this computer's SSH aliases."""
+    found = resolve(server)
     return found["hostname"], int(found.get("port", 22))
 
 
