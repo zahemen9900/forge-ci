@@ -381,6 +381,8 @@ test("closed pull requests stay listed, and their older runs open", async ({
         return json([
           { id: 5, name: "a/b", active: true, has_runs: true, role: "viewer" },
         ]);
+      case "projects/5/pulls/4":
+        return route.fulfill({ status: 404 });
       case "projects/5/pulls/3":
         return json({ ...list[1], number: 3, title: "On a later page" });
       case "projects/5/pulls": {
@@ -388,6 +390,8 @@ test("closed pull requests stay listed, and their older runs open", async ({
         return json(list.filter((p) => state === "all" || p.state === state));
       }
       case "projects/5/actions":
+        if (url.searchParams.get("run") === "901")
+          return route.fulfill({ status: 503 });
         return json({
           enabled: true,
           runs_on: ["self-hosted", "forge"],
@@ -459,4 +463,10 @@ test("closed pull requests stay listed, and their older runs open", async ({
     page.getByRole("button", { name: "On a later page", expanded: true }),
   ).toBeVisible();
   await expect(page.getByText("Still open")).toBeVisible();
+  // A failed request is not mistaken for something that is gone.
+  await page.goto("/pulls?project=5&pull=4");
+  await expect(page.getByRole("alert")).toContainText("#4 could not be loaded");
+  await expect(page.getByText("Still open")).toBeVisible();
+  await page.goto("/runs?project=5&actions=901");
+  await expect(page.getByRole("alert")).toContainText("Unable to load");
 });

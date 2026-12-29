@@ -556,6 +556,8 @@ test("workflows open as a graph, and a run fills the page", async ({
   await status.evaluate((el) => el.scrollIntoView({ block: "end" }));
   await status.focus();
   await status.press("ArrowDown");
+  // Every status of these jobs, and all of them together.
+  await expect(page.getByRole("option")).toHaveCount(3);
   for (const option of await page.getByRole("option").all())
     await expect(option).toBeInViewport({ ratio: 0.9 });
 });

@@ -234,6 +234,12 @@ function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
           </button>
         ))}
       </div>
+      {elsewhere && linked.isPending && (
+        <p role="status">Loading pull request #{opened}…</p>
+      )}
+      {elsewhere && linked.isError && !linked.data && (
+        <p role="alert">Pull request #{opened} could not be loaded.</p>
+      )}
       {pulls.isPending ? (
         <p role="status">Loading pull requests…</p>
       ) : !found ? (

@@ -65,8 +65,10 @@ function OlderRun(props: Views) {
     "projects/" + scope.project.id + "/actions?run=" + place.run,
   );
   if (older.isPending) return <p role="status">Loading this run…</p>;
+  if (!older.data)
+    return <p role="alert">Unable to load this run. Trying again shortly.</p>;
   const known = new Set(data.jobs.map((j) => j.id));
-  const found = (older.data?.jobs ?? []).filter(
+  const found = older.data.jobs.filter(
     (j) => runId(j) === place.run && !known.has(j.id),
   );
   return <Runs {...props} data={{ ...data, jobs: [...data.jobs, ...found] }} />;

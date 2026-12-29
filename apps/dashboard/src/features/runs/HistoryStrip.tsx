@@ -86,8 +86,9 @@ export function HistoryStrip({
           onPointerEnter={(e) => setOver({ id: r.id, at: e.currentTarget })}
           onFocus={(e) => {
             // A click also focuses. Then the pointer decides.
-            if (e.currentTarget.matches(":focus-visible"))
-              setOver({ id: r.id, at: e.currentTarget });
+            if (!e.currentTarget.matches(":focus-visible")) return;
+            stay();
+            setOver({ id: r.id, at: e.currentTarget });
           }}
           onBlur={() => setOver(null)}
           onClick={() => choose(r.id)}
