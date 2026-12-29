@@ -44,8 +44,7 @@
   border-color: var(--primary);
 }
 .row,
-.actions,
-.ci .storage {
+.actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -224,13 +223,28 @@
 .ci svg {
   flex-shrink: 0;
 }
-.ci .storage {
-  justify-content: space-between;
-  padding-right: 8%;
+.storage dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 48px;
+  margin-top: 16px;
+}
+.storage dt,
+.storage .note,
+.storage > p {
+  color: var(--sub);
+  font-size: 13px;
+}
+.storage dd:not(.note) {
+  font-size: 17px;
   font-weight: 600;
 }
-.storage small {
-  text-transform: capitalize;
+.storage .waiting {
+  color: var(--sub);
+  font-weight: 400;
+}
+.storage > p:last-child {
+  margin-top: 14px;
 }
 .worker-info {
   display: grid;
@@ -243,6 +257,105 @@
 }
 .worker a {
   margin-top: 14px;
+}
+.ci .workers-title {
+  margin-top: 26px;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+}
+.workers-title p {
+  margin-top: 4px;
+  color: var(--sub);
+}
+.badge[data-status="setting_up"] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.worker-dialog {
+  padding: 20px 24px 24px;
+}
+.worker-dialog p {
+  color: var(--sub);
+}
+.worker-dialog h4 {
+  margin: 22px 0 0;
+  font-size: 14px;
+  font-weight: 560;
+}
+.worker-dialog .command + p {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.worker-dialog .fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 14px;
+  margin-top: 18px;
+}
+.worker-dialog .fields + [role="alert"] {
+  margin: 14px 0 0;
+}
+.worker-dialog label {
+  font-size: 13px;
+  color: var(--sub);
+}
+.worker-dialog input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.worker-dialog input:disabled {
+  opacity: 0.65;
+}
+.command {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--bg);
+}
+.command code {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  user-select: all;
+}
+.join-steps {
+  list-style: none;
+  display: grid;
+  gap: 11px;
+  margin: 20px 0 0;
+  padding: 18px 0 0;
+  border-top: 1px solid var(--edge);
+}
+.join-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sub);
+}
+.join-steps li[data-state="now"] {
+  color: var(--ink);
+}
+.join-steps li[data-state="done"] svg {
+  color: var(--green);
+}
+.join-steps li[data-state="now"] svg {
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .join-steps li[data-state="now"] svg {
+    animation: spin 0.9s linear infinite;
+  }
+}
+.dialog-end {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 22px;
 }
 @media (max-width: 840px) {
   .run-layout {
@@ -259,7 +372,9 @@
   .ci section:not(.history) {
     padding: 16px;
   }
-  .ci .storage h2,
+  .worker-dialog .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .actions {
     width: 100%;
   }

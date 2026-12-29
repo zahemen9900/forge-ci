@@ -1,13 +1,18 @@
 import json
 import os
 import socket
+import socketserver
 import subprocess
 import sys
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import httpx
 import pytest
+from forge_contracts.jobs import UsageReport
 from forge_worker import limits, worker
 from forge_worker.docker import (
     CACHE_HOME,
@@ -19,6 +24,7 @@ from forge_worker.docker import (
     stream,
 )
 from forge_worker.runner import Runner
+from forge_worker.usage import Traffic, Usage
 from forge_worker.worker import Check, Write
 
 GRANT = dict(id="a" * 32, project=11, timeout=60, config="c2VjcmV0")
@@ -29,6 +35,7 @@ class Host:
         self.output, self.code, self.reason = output, code, reason
         self.started: list[tuple[str, int, str]] = []
         self.cleaned = 0
+        self.usage = Usage(Path("/nonexistent"))
 
     def ready(self) -> tuple[str, int]:
         return self.reason, 9000
@@ -392,3 +399,252 @@ def test_cache_folders_are_never_created_as_root(
     [create] = [args for args in calls if args[0] == "run"]
     assert "--user=1001" in create and "--network=none" in create
     assert not any("--entrypoint=/bin/chown" in args for args in calls)
+
+
+VOLUMES = [
+    dict(Name="forge-cache-11", UsageData=dict(Size=5000)),
+    dict(Name="forge-cache-12", UsageData=dict(Size=70)),
+    dict(Name="other", UsageData=dict(Size=1)),
+]
+
+
+@pytest.fixture
+def daemon(tmp_path: Path) -> Iterator[tuple[Path, list[dict[str, object]], list[str]]]:
+    """Answer like Docker on a real socket."""
+    volumes: list[dict[str, object]] = [dict(v) for v in VOLUMES]
+    asked: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append(self.path)
+            body = json.dumps(dict(Volumes=volumes or None)).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def address_string(self) -> str:
+            return "socket"
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    path = tmp_path / "docker.sock"
+    with socketserver.UnixStreamServer(str(path), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        yield path, volumes, asked
+        server.shutdown()
+        thread.join()
+
+
+def measured(usage: Usage) -> dict[int, int] | None:
+    usage.measure()
+    assert usage.thread
+    usage.thread.join()
+    return usage.caches
+
+
+def test_cache_sizes_come_from_docker(
+    daemon: tuple[Path, list[dict[str, object]], list[str]],
+) -> None:
+    path, volumes, asked = daemon
+    usage = Usage(path)
+    assert usage.caches is None
+    assert measured(usage) == {11: 5000, 12: 70}
+    # Images and layers are slow to measure and say nothing about a repository.
+    assert asked == ["/v1.45/system/df?type=volume"]
+    # Idle polls do not repeat it. The end of a job does.
+    assert measured(usage) == {11: 5000, 12: 70} and len(asked) == 1
+    usage.finished("a" * 32, None)
+    volumes[0]["UsageData"] = dict(Size=6000)
+    assert measured(usage) == {11: 6000, 12: 70} and len(asked) == 2
+    usage.finished("a" * 32, None)
+    volumes.clear()
+    assert measured(usage) == {}
+
+
+def test_unreadable_volume_is_not_reported_as_empty(
+    daemon: tuple[Path, list[dict[str, object]], list[str]],
+) -> None:
+    path, volumes, asked = daemon
+    usage = Usage(path)
+    volumes[0]["UsageData"] = dict(Size=-1)
+    assert measured(usage) is None
+    # It waits before the next try.
+    assert measured(usage) is None and len(asked) == 1
+    assert 0 < usage.due - time.monotonic() <= 600
+
+
+def test_evicted_cache_disappears_even_during_a_measurement(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    host = Docker()
+    host.usage.caches = {11: 5000, 12: 70}
+    removed: list[str] = []
+
+    def call(self: Docker, *args: str, data: bytes = b"") -> bytes:
+        if args[:2] == ("volume", "rm"):
+            removed.append(args[2])
+        return b"forge-cache-11 forge-cache-12"
+
+    def slow() -> dict[int, int]:
+        started.set()
+        assert release.wait(5)
+        return {11: 5000, 12: 70}
+
+    started, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(Docker, "call", call)
+    monkeypatch.setattr(limits, "STORE", tmp_path)
+    monkeypatch.setattr(host.usage, "sizes", slow)
+    (tmp_path / "caches.json").write_text(json.dumps({"forge-cache-11": 1, "forge-cache-12": 2}))
+    host.usage.measure()
+    assert started.wait(5)
+    assert host.drop_cache() and removed == ["forge-cache-11"]
+    assert host.usage.caches == {12: 70}
+    release.set()
+    assert host.usage.thread
+    host.usage.thread.join()
+    assert host.usage.caches == {12: 70}
+
+
+def test_a_failed_preparation_is_measured_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = Docker()
+    host.usage.due = float("inf")
+
+    def fail(self: Docker, project: int, image: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Docker, "prepare_cache", fail)
+    monkeypatch.setattr(limits, "budget", lambda: (2, 4096))
+    with pytest.raises(OSError):
+        host.github("forge-" + "a" * 32, 11, "", lambda _: None, lambda: None)
+    assert host.usage.due == 0
+
+
+def test_a_slow_measurement_never_delays_a_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = Host(b"Job Test completed with result: Succeeded\n")
+    release = threading.Event()
+    monkeypatch.setattr(host.usage, "sizes", lambda: {} if release.wait(10) else {})
+    began = time.monotonic()
+    assert len(run(host, None)) == 1
+    assert host.usage.thread and host.usage.thread.is_alive()
+    # The next poll gets a job and finishes it while Docker is still counting.
+    assert [path.rsplit("/", 1)[1] for path, _ in run(host)] == ["poll", "finish"]
+    assert time.monotonic() - began < 5 and host.usage.thread.is_alive()
+    release.set()
+    host.usage.thread.join()
+
+
+@pytest.mark.parametrize("reason", ["containment", "runtime"])
+def test_docker_is_not_asked_while_it_is_not_trusted(reason: str) -> None:
+    host = Host(reason=reason)
+    run(host, None)
+    assert host.usage.thread is None
+
+
+@pytest.mark.parametrize("status", [404, 422, 500])
+def test_older_api_refuses_a_report_without_stopping_jobs(status: int) -> None:
+    usage = Usage(Path("/nonexistent"))
+    usage.caches = {11: 5}
+    usage.traffic["a" * 32] = (10, 20)
+    replies = [status, 200]
+    seen: list[dict[str, object]] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        assert req.url.path == "/internal/v1/runners/usage"
+        seen.append(json.loads(req.content))
+        return httpx.Response(replies.pop(0), json=dict(ok=True))
+
+    with httpx.Client(transport=httpx.MockTransport(handle), base_url="https://test") as client:
+        usage.report(client)
+        usage.report(client)
+        assert len(seen) == 1
+        # Nothing is lost. It goes out once the API accepts it, and only once.
+        usage.retry = 0
+        usage.report(client)
+        usage.report(client)
+    assert len(seen) == 2 and seen[0] == seen[1]
+    UsageReport.model_validate(seen[1])
+    assert seen[1] == dict(
+        caches=[dict(project=11, size=5)], runners=[dict(id="a" * 32, received=10, sent=20)]
+    )
+
+
+def test_a_worker_with_very_many_caches_can_still_report() -> None:
+    usage = Usage(Path("/nonexistent"))
+    usage.caches = {n: 1 for n in range(1, 20_001)}
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        UsageReport.model_validate_json(req.content)
+        return httpx.Response(200)
+
+    with httpx.Client(transport=httpx.MockTransport(handle), base_url="https://test") as client:
+        usage.report(client)
+    assert usage.sent is usage.caches
+
+
+@pytest.mark.integration
+def test_traffic_is_read_from_the_containers_own_network() -> None:
+    """The counters stay readable after the process is gone, and never show the host's."""
+    script = (
+        "ip link add eth0 type dummy && ip addr add 10.9.9.1/24 dev eth0 && ip link set eth0 up && "
+        "ip neigh add 10.9.9.2 lladdr 02:00:00:00:00:02 dev eth0 && echo up && read x && "
+        f'{sys.executable} -c "import socket; s=socket.socket(2,2); '
+        "[s.sendto(b'x'*1000,('10.9.9.2',9)) for _ in range(100)]\" && echo sent && read x"
+    )
+    with subprocess.Popen(
+        ["unshare", "--user", "--map-root-user", "--net", "/bin/sh", "-c", script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as process:
+        assert process.stdin and process.stdout
+        assert process.stdout.readline() == b"up\n"
+        meter = Traffic(process.pid)
+        meter.read()
+        assert meter.sent < 5000
+        process.stdin.write(b"\n")
+        process.stdin.flush()
+        assert process.stdout.readline() == b"sent\n"
+        process.stdin.close()
+        process.wait()
+    meter.next = 0
+    meter.read()
+    meter.close()
+    assert 100_000 <= meter.sent < 120_000 and meter.received == 0
+
+
+def test_a_finished_job_reports_its_traffic(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = dict(
+        Id="c" * 64,
+        State=dict(Running=True, Pid=os.getpid()),
+        HostConfig=dict(Privileged=False, Devices=None),
+        Mounts=[dict(Type="volume", Name="forge-cache-11", Destination=t) for t in CACHE_TARGETS],
+    )
+    counters = [(100, 10), (900, 70)]
+
+    def read(self: Traffic) -> None:
+        # The interface can be gone by the last read. The earlier answer stays.
+        if counters:
+            self.received, self.sent = counters.pop(0)
+
+    def fake(command: object, write: object, check: Check, secret: Callable[[], bytes]) -> int:
+        check()
+        secret()
+        for _ in range(3):
+            check()
+        raise worker.Canceled
+
+    monkeypatch.setattr(Docker, "call", lambda *_, **__: json.dumps([found]).encode())
+    monkeypatch.setattr(Docker, "prepare_cache", lambda *_: None)
+    monkeypatch.setattr(limits, "budget", lambda: (1.0, 1000))
+    monkeypatch.setattr(limits, "verify_runner", lambda *_: None)
+    monkeypatch.setattr(Traffic, "read", read)
+    monkeypatch.setattr("forge_worker.docker.stream", fake)
+    host = Docker()
+    host.usage.due = 1e18
+    with pytest.raises(worker.Canceled):
+        host.github("forge-" + "a" * 32, 11, "config", lambda _: None, lambda: None)
+    assert host.usage.traffic == {"a" * 32: (900, 70)}
+    # Its cache may have changed.
+    assert host.usage.due == 0

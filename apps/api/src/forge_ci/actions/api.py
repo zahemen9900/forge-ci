@@ -6,7 +6,13 @@ import time
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from forge_contracts.jobs import Registration, RunnerGrant, RunnerPoll, RunnerResult
+from forge_contracts.jobs import (
+    Registration,
+    RunnerGrant,
+    RunnerPoll,
+    RunnerResult,
+    UsageReport,
+)
 from sqlalchemy import Connection, text
 
 from forge_ci.github.auth import access, config
@@ -14,7 +20,7 @@ from forge_ci.github.inbox import label, positive
 from forge_ci.scheduler.evidence import redact
 from forge_ci.scheduler.state import Row, one, rows, transaction
 
-from . import state
+from . import remote, state
 from .config import Actions, ActionsWorker
 from .provider import GitHubActions, when
 
@@ -30,7 +36,7 @@ def settings(req: Request) -> Actions:
     return cfg
 
 
-def identify(req: Request) -> ActionsWorker:
+def identify(req: Request, db: Connection) -> ActionsWorker:
     headers = req.headers.getlist("authorization")
     if len(headers) != 1 or not headers[0].startswith("Bearer ") or len(headers[0]) < 39:
         raise HTTPException(401)
@@ -38,14 +44,20 @@ def identify(req: Request) -> ActionsWorker:
     for w in settings(req).workers:
         if hmac.compare_digest(w.token_digest, digest):
             return w
+    if found := remote.find(db, digest):
+        return found
     raise HTTPException(401)
 
 
 @router.post(PREFIX + "/poll")
 def poll(request: Request, body: Registration) -> RunnerPoll:
-    w = identify(request)
     engine = request.app.state.engine
+    # Read only, so a wrong token never waits for or takes the write lock.
+    with engine.connect() as db:
+        identify(request, db)
     with transaction(engine) as db:
+        # Again, because the worker may have been removed since.
+        w = identify(request, db)
         # Project zero marks a worker shared by every repository.
         db.execute(
             text("""INSERT INTO workers(id,project,last_seen,info) VALUES(:id,0,:now,:info)
@@ -77,7 +89,7 @@ def poll(request: Request, body: Registration) -> RunnerPoll:
 
 
 def owned(req: Request, db: Connection, rid: str) -> Row:
-    w = identify(req)
+    w = identify(req, db)
     row = one(db, "SELECT * FROM runners WHERE id=:id AND worker=:w", id=rid, w=w.id)
     if row["ended"] is not None or row["expires"] <= time.time():
         raise HTTPException(409)
@@ -108,6 +120,34 @@ def finish(request: Request, rid: str, body: RunnerResult) -> dict[str, bool]:
     # Wake the poller just after the next whole-second tick so seen > max(ended) passes
     # immediately for the next queued job instead of waiting a full 10-second poll cycle.
     request.app.state.wake_actions(1.05)
+    return OK
+
+
+@router.post(PREFIX + "/usage")
+def usage(request: Request, body: UsageReport) -> dict[str, bool]:
+    with request.app.state.engine.connect() as db:
+        identify(request, db)
+    known = {p.id for p in config(request).projects}
+    with transaction(request.app.state.engine) as db:
+        # Again, because the worker may have been removed since.
+        w = identify(request, db)
+        if body.caches is not None:
+            db.execute(
+                text("UPDATE workers SET measured=:now WHERE id=:w AND project=0"),
+                dict(now=int(time.time()), w=w.id),
+            )
+            db.execute(text("DELETE FROM cache_usage WHERE worker=:w"), dict(w=w.id))
+            for c in body.caches:
+                if c.project in known:
+                    db.execute(
+                        text("INSERT OR REPLACE INTO cache_usage VALUES(:w,:p,:s)"),
+                        dict(w=w.id, p=c.project, s=c.size),
+                    )
+        for r in body.runners:
+            db.execute(
+                text("UPDATE runners SET received=:r,sent=:s WHERE id=:id AND worker=:w"),
+                dict(r=r.received, s=r.sent, id=r.id, w=w.id),
+            )
     return OK
 
 

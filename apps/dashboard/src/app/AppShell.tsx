@@ -11,10 +11,10 @@ import {
   Moon,
   Sun,
   Box,
-  ChevronsUpDown,
   LogOut,
   Play,
 } from "lucide-react";
+import { RepoSwitcher } from "../components/RepoSwitcher";
 import { Terrain } from "../components/Terrain";
 import { HealthCard } from "../features/health/HealthCard";
 import { useTheme } from "./theme";
@@ -113,27 +113,11 @@ export function AppShell() {
           Forge CI
         </strong>
         {repos.length > 0 && (
-          <label className="switcher">
-            <Box size={17} />
-            <select
-              aria-label="Repository"
-              title={project?.name}
-              value={project?.id ?? ""}
-              onChange={(e) => setParams({ project: e.target.value })}
-            >
-              {!project && (
-                <option value="" disabled>
-                  Choose repository
-                </option>
-              )}
-              {listed.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <ChevronsUpDown size={15} />
-          </label>
+          <RepoSwitcher
+            repos={listed}
+            selected={project}
+            onSelect={(id) => setParams({ project: String(id) })}
+          />
         )}
         <nav aria-label="Primary">
           {pages.map(([to, label, Icon]) => (

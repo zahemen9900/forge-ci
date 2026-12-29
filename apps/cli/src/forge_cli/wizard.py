@@ -78,6 +78,11 @@ def server(saved: Server | None = None) -> Server:
     chosen = ui.ask("How do you log in?", login, saved.target if saved else "")
     if saved and chosen == Server(saved.target):
         chosen = saved
+    return reach(chosen)
+
+
+def reach(chosen: Server) -> Server:
+    """Find a login that works, starting with this one."""
     refused: set[str] = set()
     while True:
         ui.note("Connecting…")

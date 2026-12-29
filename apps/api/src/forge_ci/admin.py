@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from .actions import remote
 from .config import Settings
 from .database.engine import create_db_engine
 from .github.auth import login_link
@@ -364,6 +365,21 @@ def repositories(http: httpx.Client, etc: Path) -> list[dict[str, Any]]:
     return found
 
 
+def workers(command: str, name: str) -> str:
+    """Run as the API account, so SQLite never gets files that only root can open."""
+    engine = create_db_engine(Settings())
+    if command == "workers":
+        return json.dumps(remote.listing(engine)) + "\n"
+    if command == "worker-add":
+        try:
+            remote.add(engine, remote.Remote.model_validate(json.load(sys.stdin)))
+        except remote.Taken as exc:
+            raise Refused(str(exc)) from exc
+    elif not remote.remove(engine, name):
+        raise Refused(f"There is no extra worker called {name}.")
+    return ""
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="forge-ci-admin")
     parser.add_argument(
@@ -377,11 +393,16 @@ def main() -> None:
             "approve",
             "repositories",
             "public-url",
+            "workers",
+            "worker-add",
+            "worker-remove",
         ],
     )
     parser.add_argument("value", nargs="?")
     args = parser.parse_args()
-    if args.command == "login-link":
+    if args.command.startswith("worker"):
+        print(workers(args.command, args.value or ""), end="")
+    elif args.command == "login-link":
         cfg = GitHub.model_validate(load(ETC)) if (ETC / "github.env").exists() else None
         if not cfg or not cfg.projects:
             sys.exit("Connect GitHub first: forge github")

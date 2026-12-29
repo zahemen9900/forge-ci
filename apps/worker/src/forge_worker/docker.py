@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from . import limits
+from .usage import Traffic, Usage
 from .worker import MB, Check, Job, Write, require
 
 LABEL = "org.forge-ci.worker=dedicated-v1"
@@ -226,6 +227,7 @@ class Docker:
         self.container = ""
         self.env: list[str] = []
         self.verified = False
+        self.usage = Usage(self.endpoint)
 
     def cli(self, *args: str) -> list[str]:
         # A guaranteed empty config path prevents CLI proxy/env injection.
@@ -356,7 +358,9 @@ class Docker:
         used = self.caches()
         if not used:
             return False
-        self.call("volume", "rm", min(used, key=lambda name: used[name]))
+        name = min(used, key=lambda name: used[name])
+        self.call("volume", "rm", name)
+        self.usage.forget(name)
         return True
 
     def prepare_cache(self, project: int, image: str) -> None:
@@ -406,9 +410,15 @@ class Docker:
         """Run GitHub's own runner for exactly one job."""
         image = os.environ.get("FORGE_WORKER_RUNNER_IMAGE", "forge-runner:local")
         cpu, memory = limits.budget()
-        self.prepare_cache(project, image)
+        meter: Traffic | None = None
+
+        def watched() -> None:
+            if meter:
+                meter.read()
+            check()
 
         def verified() -> bytes:
+            nonlocal meter
             for _ in range(150):
                 check()
                 try:
@@ -431,7 +441,18 @@ class Docker:
             require(sorted(m["Destination"] for m in volumes) == sorted(CACHE_TARGETS))
             require(len(tmpfs) <= 1 and all(m["Destination"] == "/tmp" for m in tmpfs))
             limits.verify_runner(found["State"]["Pid"], found["Id"], cpu, memory, RUNNER_PIDS)
+            # Before the job starts, while this is surely the container's process.
+            try:
+                meter = Traffic(found["State"]["Pid"])
+            except OSError:
+                pass
             return config.encode() + b"\n"
 
         command = self.cli(*runner_flags(name, image, project, cpu, memory, os.cpu_count()))
-        return stream(command, write, check, verified)
+        try:
+            self.prepare_cache(project, image)
+            return stream(command, write, watched, verified)
+        finally:
+            self.usage.finished(name.removeprefix("forge-"), meter)
+            if meter:
+                meter.close()

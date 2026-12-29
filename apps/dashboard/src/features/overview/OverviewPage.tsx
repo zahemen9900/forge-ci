@@ -15,6 +15,7 @@ import {
   useRead,
   type ActionsView,
   type Scope,
+  type Storage,
   type Worker,
 } from "../../api/ci";
 import { ActionsJobs } from "../runs/ActionsJobs";
@@ -39,13 +40,14 @@ function Live(scope: Scope) {
   const id = scope.project.id;
   const actions = useRead<ActionsView>(scope, `projects/${id}/actions`);
   const workers = useRead<Worker[]>(scope, `workers?project_id=${id}`);
-  const storage = useRead<{ logs: number; artifacts: number; cache: number }>(
-    scope,
-    `storage?project_id=${id}`,
-  );
-  const used = storage.data
-    ? bytes(Object.values(storage.data).reduce((sum, size) => sum + size, 0))
-    : "—";
+  const storage = useRead<Storage>(scope, `storage?project_id=${id}`);
+  const { cache, logs, artifacts } = storage.data ?? { cache: undefined };
+  const used =
+    cache === undefined
+      ? "Checking storage…"
+      : cache === null
+        ? "Storage not measured yet"
+        : bytes(cache + logs + artifacts) + " used";
   return (
     <>
       <div className="resources">
@@ -75,7 +77,7 @@ function Live(scope: Scope) {
         </Link>
         <Link to={"/workers?project=" + id}>
           <HardDrive size={16} />
-          {storage.isError ? "Storage unavailable" : used + " used"}
+          {storage.isError ? "Storage unavailable" : used}
         </Link>
       </div>
       {actions.isError ? (

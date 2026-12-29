@@ -17,7 +17,12 @@ export default defineConfig({
   projects: [
     {
       name: "mocked",
-      testMatch: ["dashboard.spec.ts", "ci.spec.ts", "setup.spec.ts"],
+      testMatch: [
+        "dashboard.spec.ts",
+        "ci.spec.ts",
+        "setup.spec.ts",
+        "workers.spec.ts",
+      ],
     },
     { name: "live", testMatch: "live-health.spec.ts", timeout: 100000 },
   ],

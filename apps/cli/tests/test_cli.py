@@ -250,7 +250,7 @@ def test_worker_service_can_reach_docker_and_reports_its_state():
     unit = script.split('forge-ci-worker.service" <<UNIT')[1].split("\nUNIT\n")[0]
     # Both ProtectHome=yes and =tmpfs hide the Docker socket in /run/user.
     assert "\nProtectHome=" not in unit
-    assert "\nInaccessiblePaths=-/home -/root $DATA\n" in unit
+    assert "\nInaccessiblePaths=-/home -/root -$DATA\n" in unit
     assert "\nType=notify\n" in unit
 
 

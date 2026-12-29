@@ -16,10 +16,11 @@ Use Bearer token on every request. The control plane derives worker ID and proje
 
 ## GitHub Actions runners
 
-Uses the same worker token. Shared workers are configured in FORGE_CI_ACTIONS and have no project.
+Uses the same worker token. Shared workers have no project. The main one is configured in FORGE_CI_ACTIONS, extra ones are rows in `remote_workers`.
 
 - POST /runners/poll with the register body. Returns {mode,runner:null|{id,project:int,timeout:int,config:string}}. config is a one-use GitHub secret. Never log or store it.
 - POST /runners/{id}/heartbeat {} returns {cancel:boolean}. POST /runners/{id}/finish {status}.
+- POST /runners/usage {caches:[{project:int,size:int}]|null,runners:[{id,received:int,sent:int}]} returns {ok:true}. Sizes are bytes. caches lists every cache on the worker, so a missing repository has none. null means not measured. runners holds the network use of finished jobs, and sending one again replaces it. The API ignores repositories it does not serve and runners of other workers. This is a separate request because an older API refuses fields it does not know. A worker that gets an error keeps working and tries again in ten minutes.
 
 ## Dashboard
 
@@ -31,4 +32,4 @@ Use existing /api/v1/session and /api/v1/projects. Session CSRF + Origin and Ide
 - POST /runs/{id}/cancel or /retry {} returns Run. Maintainer/admin. Retry creates new run.
 - /jobs/{id}/logs?attempt_id=...&after=0 returns [{seq:number,step,text,created:number}]. SSE /jobs/{id}/logs/stream?attempt_id=...&after=0 uses id: seq and data: JSON log row, event: end on completion. 
 - /runs/{id}/artifacts returns [{id,attempt_id,path,size:number,sha256,junit:{tests:number,failures:number}|null}]. /artifacts/{id}/download is attachment.
-- /workers?project_id=N returns [{id,mode,ready:boolean,reason,last_seen:number,online:boolean,capabilities:string[],free_mb:number}]. POST /workers/{id}/{pause|drain|resume}?project_id=N {} admin only returns {ok:true}. /storage?project_id=N returns {logs:number,artifacts:number,cache:number} in bytes.
+- /workers?project_id=N returns [{id,mode,ready:boolean,reason,last_seen:number,online:boolean,capabilities:string[],free_mb:number,remote:boolean}]. POST /workers/{id}/{pause|drain|resume}?project_id=N {} admin only returns {ok:true}. /storage?project_id=N returns {logs:number,artifacts:number,cache:number|null,unmeasured:number,network:{received:number,sent:number,since:number}|null} in bytes. logs and artifacts belong to native pipelines. cache adds up all configured workers, and null means that none has measured yet. unmeasured counts the workers that have not. network covers jobs started in the last 30 days, and since is the start of the first one that was measured.

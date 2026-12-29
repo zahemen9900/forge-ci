@@ -27,6 +27,7 @@ BODIES = {
     "/v1/heartbeat": WORKER,
     "/register": WORKER,
     "/poll": WORKER,
+    "/usage": {},
     "/finish": dict(status="failed", steps=[]),
     "/runners/{rid}/finish": dict(status="failed"),
     "/logs": dict(seq=1, step="a", text="a"),

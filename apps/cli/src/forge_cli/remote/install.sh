@@ -9,11 +9,14 @@ export NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1
 
 API_USER=forge-ci
 RUN_USER=forge-runner
+TUNNEL_USER=forge-tunnel
 PORT=8420
 OPT=/opt/forge-ci
 ETC=/etc/forge-ci
 DATA=/var/lib/forge-ci
 STORE=/var/lib/forge-ci-worker
+TUNNEL=/var/lib/forge-ci-tunnel
+SSHD_CONF=/etc/ssh/sshd_config.d/00-forge-ci.conf
 IMAGE=/var/lib/forge-ci-worker.img
 UNITS=/etc/systemd/system
 MOUNT='var-lib-forge\x2dci\x2dworker.mount'
@@ -48,6 +51,13 @@ facts() {
   RAM=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)
   AVAILABLE=$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)
   read -r DISK FREE < <(df -Pm /var/lib | awk 'NR==2{print $2, $4}')
+  # The main server runs the API. An extra worker gets the API through a tunnel.
+  HAS=none
+  if [ -e "$UNITS/forge-ci-api.service" ]; then
+    HAS=main
+  elif [ -e "$UNITS/forge-ci-worker.service" ]; then
+    HAS=worker
+  fi
   INSTALLED=no
   [ ! -e "$IMAGE" ] || INSTALLED=yes
   # Match the worker, which leaves at least one core and 30% of RAM for the host.
@@ -76,6 +86,10 @@ problems() {
     "ubuntu 22.04" | "ubuntu 24.04" | "debian 12") ;;
     *) echo "Unsupported system: $OS. Use Ubuntu 22.04, Ubuntu 24.04 or Debian 12." ;;
   esac
+  case "$ROLE $HAS" in
+    "worker main") echo "This server already runs Forge CI itself. Use another one, or remove it there first: forge uninstall" ;;
+    "main worker") echo "This server is an extra worker. Remove it first: forge workers remove" ;;
+  esac
   [ "$(uname -m)" = x86_64 ] || echo "Unsupported processor: $(uname -m). Use x86-64."
   [ "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs ] || echo "cgroup v2 is required."
   [ -d /run/systemd/system ] || echo "systemd is required."
@@ -87,7 +101,10 @@ problems() {
   if [ "$INSTALLED" = no ]; then
     ((FREE - STORE_GB * 1024 >= RESERVE)) ||
       echo "Not enough disk: $((FREE / 1024)) GiB free, but $STORE_GB GiB for jobs plus $((RESERVE / 1024)) GiB spare are needed."
-    if command -v ss >/dev/null && ss -Hltn "sport = :$PORT" | grep -q .; then
+    # On a worker that has joined, the main server already listens there for it.
+    if [ "$ROLE" = worker ] && [ -e "$TUNNEL/.ssh/authorized_keys" ]; then
+      :
+    elif command -v ss >/dev/null && ss -Hltn "sport = :$PORT" | grep -q .; then
       echo "Port $PORT is already in use."
     fi
     if dpkg-query -W -f '${Status}\n' docker.io containerd podman-docker 2>/dev/null | grep -q ' installed$'; then
@@ -99,7 +116,7 @@ problems() {
 check() {
   facts
   printf '%s=%s\n' os "$OS" cpus "$CPUS" ram_mb "$RAM" available_mb "$AVAILABLE" \
-    disk_free_mb "$FREE" installed "$INSTALLED" budget_memory_mb "$MEMORY" budget_cpus "$CPU" \
+    disk_free_mb "$FREE" installed "$INSTALLED" role "$HAS" budget_memory_mb "$MEMORY" budget_cpus "$CPU" \
     budget_disk_gb "$STORE_GB" disk_reserve_mb "$RESERVE"
   problems | sed 's/^/problem=/'
 }
@@ -160,8 +177,10 @@ packages() {
 
 accounts() {
   say "Creating accounts"
-  id "$API_USER" >/dev/null 2>&1 ||
-    useradd --system --user-group --home-dir "$DATA" --shell /usr/sbin/nologin "$API_USER"
+  if [ "$ROLE" = main ]; then
+    id "$API_USER" >/dev/null 2>&1 ||
+      useradd --system --user-group --home-dir "$DATA" --shell /usr/sbin/nologin "$API_USER"
+  fi
   id "$RUN_USER" >/dev/null 2>&1 ||
     useradd --system --user-group --home-dir "$STORE/home" --shell /usr/sbin/nologin "$RUN_USER"
   local file start
@@ -173,7 +192,15 @@ accounts() {
   done
   RUN_UID=$(id -u "$RUN_USER")
   install -d -m 755 "$ETC" "$OPT"
-  install -d -m 700 -o "$API_USER" -g "$API_USER" "$DATA"
+  [ "$ROLE" = worker ] || install -d -m 700 -o "$API_USER" -g "$API_USER" "$DATA"
+}
+
+token() {
+  install -d -m 755 "$ETC"
+  if [ ! -e "$ETC/worker.token" ]; then
+    (umask 077 && head -c 48 /dev/urandom | base64 -w0 | tr '+/' '-_' >"$ETC/worker.token")
+  fi
+  DIGEST=$(sha256sum <"$ETC/worker.token" | cut -d' ' -f1)
 }
 
 create_image() {
@@ -383,24 +410,21 @@ application() {
   install -m 644 "$HERE/Dockerfile" "$OPT/image/Dockerfile"
   install -m 755 "$HERE/install.sh" "$OPT/install.sh"
 
-  if [ ! -e "$ETC/worker.token" ]; then
-    (umask 077 && head -c 48 /dev/urandom | base64 -w0 | tr '+/' '-_' >"$ETC/worker.token")
-  fi
+  token
   chown "$RUN_USER:$RUN_USER" "$ETC/worker.token"
   chmod 400 "$ETC/worker.token"
-  local digest
-  digest=$(sha256sum <"$ETC/worker.token" | cut -d' ' -f1)
+  [ "$ROLE" = worker ] || api_service
+  worker_service
+  systemctl daemon-reload
+}
+
+api_service() {
   cat >"$ETC/api.env" <<ENV
 FORGE_CI_ENVIRONMENT=production
 FORGE_CI_HOST=127.0.0.1
 FORGE_CI_PORT=$PORT
 FORGE_CI_DATABASE_PATH=$DATA/forge-ci.db
-FORGE_CI_ACTIONS='{"workers":[{"id":"vps","token_digest":"$digest"}]}'
-ENV
-  cat >"$ETC/worker.env" <<ENV
-FORGE_API_URL=http://127.0.0.1:$PORT
-FORGE_WORKER_TOKEN_FILE=$ETC/worker.token
-FORGE_WORKER_DISK_RESERVE_MB=$RESERVE
+FORGE_CI_ACTIONS='{"workers":[{"id":"vps","token_digest":"$DIGEST"}]}'
 ENV
   cat >"$UNITS/forge-ci-api.service" <<UNIT
 [Unit]
@@ -441,6 +465,47 @@ SystemCallFilter=@system-service
 [Install]
 WantedBy=multi-user.target
 UNIT
+  # One per extra worker. It offers this API on the worker's own loopback address.
+  cat >"$UNITS/forge-ci-tunnel@.service" <<UNIT
+[Unit]
+Description=Forge CI connection to worker %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+[Service]
+# ssh goes to the background only after the worker accepted the connection.
+Type=forking
+User=$TUNNEL_USER
+Group=$TUNNEL_USER
+Slice=forgeci.slice
+CPUWeight=1000
+# After a network failure the worker can still hold the old connection and its port.
+# Any session closes them, including itself, so this always reports a failure.
+ExecStartPre=-/usr/bin/ssh -F $ETC/tunnels/%i.conf -T forge-worker
+ExecStart=/usr/bin/ssh -F $ETC/tunnels/%i.conf -f -N -R 127.0.0.1:$PORT:127.0.0.1:$PORT forge-worker
+TimeoutStartSec=60
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=$DATA
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+worker_service() {
+  cat >"$ETC/worker.env" <<ENV
+FORGE_API_URL=http://127.0.0.1:$PORT
+FORGE_WORKER_TOKEN_FILE=$ETC/worker.token
+FORGE_WORKER_DISK_RESERVE_MB=$RESERVE
+ENV
   cat >"$UNITS/forge-ci-worker.service" <<UNIT
 [Unit]
 Description=Forge CI worker
@@ -467,7 +532,7 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
 # ProtectHome= would also hide /run/user, where rootless Docker listens.
-InaccessiblePaths=-/home -/root $DATA
+InaccessiblePaths=-/home -/root -$DATA
 ReadWritePaths=$STORE
 ProtectKernelModules=yes
 [Install]
@@ -490,7 +555,6 @@ Persistent=yes
 [Install]
 WantedBy=timers.target
 UNIT
-  systemctl daemon-reload
 }
 
 image() {
@@ -508,8 +572,11 @@ image() {
 
 start() {
   say "Starting Forge CI"
-  systemctl enable -q forge-ci-api.service forge-ci-worker.service forge-ci-image.timer
-  systemctl start forge-ci-api.service
+  systemctl enable -q forge-ci-worker.service forge-ci-image.timer
+  if [ "$ROLE" = main ]; then
+    systemctl enable -q forge-ci-api.service
+    systemctl start forge-ci-api.service
+  fi
   local ready=no _
   for _ in $(seq 60); do
     if curl -fsS "http://127.0.0.1:$PORT/health/ready" >/dev/null 2>&1; then
@@ -518,7 +585,10 @@ start() {
     fi
     sleep 1
   done
-  [ "$ready" = yes ] || die "The API did not become ready. See: journalctl -u forge-ci-api"
+  if [ "$ready" = no ]; then
+    [ "$ROLE" = main ] || die "The main server is not connected. Run the same command again."
+    die "The API did not become ready. See: journalctl -u forge-ci-api"
+  fi
   systemctl start forge-ci-image.timer
   systemctl start forge-ci-worker.service ||
     die "The worker did not start. See: journalctl -u forge-ci-worker"
@@ -530,15 +600,159 @@ start() {
   echo "Forge CI is running. Worker: $state"
 }
 
+# Use the API account so SQLite never gets files that only root can open.
+as_api() {
+  (cd "$DATA" && runuser -u "$API_USER" -- env FORGE_CI_DATABASE_PATH="$DATA/forge-ci.db" \
+    "$OPT/venv/bin/python" -m forge_ci.admin "$@")
+}
+
+named() { [[ ${1:-} =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || die "Use lowercase letters, digits and dashes for the name."; }
+
+# The main server connects to its workers, so it never accepts a new login itself.
+tunnel_key() {
+  id "$TUNNEL_USER" >/dev/null 2>&1 ||
+    useradd --system --user-group --home-dir "$TUNNEL" --shell /usr/sbin/nologin "$TUNNEL_USER"
+  install -d -m 755 "$ETC/tunnels"
+  [ -e "$ETC/tunnel.key" ] || ssh-keygen -q -t ed25519 -N "" -C "" -f "$ETC/tunnel.key"
+  chown "$TUNNEL_USER:$TUNNEL_USER" "$ETC/tunnel.key"
+  chmod 400 "$ETC/tunnel.key"
+  cat "$ETC/tunnel.key.pub"
+}
+
+# Reads: digest, address and port on one line each, then the worker's SSH host keys.
+worker_add() {
+  local name=$1 digest host port line hosts="" conf=$ETC/tunnels/$1.conf work problem
+  read -r digest && read -r host && read -r port || die "incomplete request"
+  [[ $digest =~ ^[a-f0-9]{64}$ ]] || die "invalid digest"
+  [[ $host =~ ^[A-Za-z0-9:][A-Za-z0-9.:_-]{0,252}$ ]] || die "invalid address"
+  [[ $port =~ ^[0-9]{1,5}$ ]] || die "invalid port"
+  while read -r line; do
+    [[ $line =~ ^[a-z0-9-]+\ [A-Za-z0-9+/=]+$ ]] || die "invalid host key"
+    hosts+="forge-worker $line"$'\n'
+  done
+  [ -n "$hosts" ] || die "The new server has no SSH host key."
+  tunnel_key >/dev/null
+  printf '%s' "$hosts" >"$conf.hosts.new"
+  cat >"$conf.new" <<CONF
+Host forge-worker
+  HostName $host
+  Port $port
+  User $TUNNEL_USER
+  HostKeyAlias forge-worker
+  UserKnownHostsFile $conf.hosts.new
+  GlobalKnownHostsFile /dev/null
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  IdentityFile $ETC/tunnel.key
+  IdentitiesOnly yes
+  BatchMode yes
+  ConnectTimeout 15
+  ExitOnForwardFailure yes
+  ServerAliveInterval 10
+  ServerAliveCountMax 3
+CONF
+  systemctl stop "forge-ci-tunnel@$name.service" 2>/dev/null || true
+  # Try it before anything is saved. Keep the path short, because sockets need that.
+  work=$(mktemp -d /tmp/forge-XXXXXX)
+  chown "$TUNNEL_USER" "$work"
+  local try=(runuser -u "$TUNNEL_USER" -- timeout 40 ssh -F "$conf.new")
+  "${try[@]}" -T forge-worker </dev/null >/dev/null 2>&1 || true
+  if "${try[@]}" -M -S "$work/s" -f -N -R "127.0.0.1:$PORT:127.0.0.1:$PORT" forge-worker \
+    </dev/null >/dev/null 2>"$conf.log"; then
+    "${try[@]}" -S "$work/s" -O exit forge-worker 2>/dev/null || true
+    problem=""
+  else
+    problem=$(tail -n 1 "$conf.log")
+    # A server that never answers leaves no message.
+    problem=${problem:-It did not answer.}
+  fi
+  rm -rf -- "${work:?}"
+  rm -f -- "$conf.log"
+  if [ -n "$problem" ] ||
+    ! printf '{"id":"%s","token_digest":"%s"}' "$name" "$digest" | as_api worker-add; then
+    rm -f -- "$conf.new" "$conf.hosts.new"
+    # An existing worker goes back to the connection that worked before.
+    [ ! -e "$conf" ] || systemctl start "forge-ci-tunnel@$name.service" || true
+    case $problem in
+      "") exit 1 ;;
+      *"Permission denied"*) die "The new server refused $TUNNEL_USER. If its SSH settings use AllowUsers or AllowGroups, add $TUNNEL_USER there." ;;
+      *"forwarding failed"*) die "The new server does not allow the connection. Its SSH settings need AllowTcpForwarding yes, and port $PORT must be free." ;;
+      *"Host key verification failed"*) die "$host is a different server when the main server connects to it. Use --address with one that both can reach." ;;
+      *) die "The main server could not reach $host on port $port. ${problem%.}. Use --address if it needs another address." ;;
+    esac
+  fi
+  mv -f "$conf.hosts.new" "$conf.hosts"
+  sed -i "s#$conf.hosts.new#$conf.hosts#" "$conf.new"
+  mv -f "$conf.new" "$conf"
+  systemctl enable -q "forge-ci-tunnel@$name.service"
+  systemctl start "forge-ci-tunnel@$name.service" || die "The connection to $name did not start."
+}
+
+worker_remove() {
+  local conf=$ETC/tunnels/$1.conf
+  systemctl disable -q --now "forge-ci-tunnel@$1.service" 2>/dev/null || true
+  systemctl reset-failed "forge-ci-tunnel@$1.service" 2>/dev/null || true
+  rm -f -- "$conf" "$conf.hosts"
+  as_api worker-remove "$1"
+}
+
+# The key alone cannot express these. Without them, GatewayPorts yes would offer the API on
+# every address, and the account could create sockets in shared folders.
+tunnel_limits() {
+  local found
+  cat >"$SSHD_CONF" <<CONF
+# Written by Forge CI. Only for the connection from the main server.
+Match User $TUNNEL_USER
+  GatewayPorts no
+  AllowTcpForwarding remote
+  AllowStreamLocalForwarding no
+Match all
+CONF
+  chmod 644 "$SSHD_CONF"
+  # Ask sshd itself, because other settings or a missing Include can win.
+  found=$(sshd -T -C "user=$TUNNEL_USER,host=main,addr=127.0.0.1" 2>/dev/null) || found=""
+  if ! grep -qix "gatewayports no" <<<"$found" ||
+    ! grep -qix "allowstreamlocalforwarding no" <<<"$found"; then
+    rm -f -- "$SSHD_CONF"
+    die "This server's SSH settings do not accept limits for $TUNNEL_USER. Check them with: sudo sshd -t. /etc/ssh/sshd_config must include /etc/ssh/sshd_config.d/*.conf."
+  fi
+  # Open connections stay. Without a running service, each connection reads the settings anyway.
+  ! systemctl -q is-active ssh.service || systemctl reload ssh.service
+}
+
+# On an extra worker. Reads the main server's public key. The account can do one thing:
+# let the main server listen on this server's loopback address.
+join() {
+  root
+  local key file=$TUNNEL/.ssh/authorized_keys host
+  read -r key || true
+  [[ $key =~ ^ssh-ed25519\ [A-Za-z0-9+/]{68}$ ]] || die "invalid key"
+  # Its shell runs only the fixed command below. "*" means that no password works.
+  id "$TUNNEL_USER" >/dev/null 2>&1 ||
+    useradd --system --user-group --home-dir "$TUNNEL" --shell /bin/sh --password '*' "$TUNNEL_USER"
+  tunnel_limits
+  # Owned by root, so the account cannot change what its key may do.
+  install -d -m 755 "$TUNNEL" "$TUNNEL/.ssh"
+  # Port 1 stands for "none", which this file has no word for.
+  printf 'restrict,port-forwarding,permitlisten="127.0.0.1:%s",permitopen="127.0.0.1:1",command="/usr/bin/pkill -u %s sshd" %s\n' \
+    "$PORT" "$TUNNEL_USER" "$key" >"$file.new"
+  chmod 644 "$file.new"
+  mv -f "$file.new" "$file"
+  token
+  echo "$DIGEST"
+  for host in /etc/ssh/ssh_host_*_key.pub; do
+    [ ! -r "$host" ] || cut -d' ' -f1,2 "$host"
+  done
+}
+
 admin() {
   root
   local python=$OPT/venv/bin/python
   case ${1:-} in
-    login-link)
-      # Use the API account so SQLite never gets files that only root can open.
-      (cd "$DATA" && runuser -u "$API_USER" -- env FORGE_CI_DATABASE_PATH="$DATA/forge-ci.db" \
-        "$python" -m forge_ci.admin login-link)
-      ;;
+    login-link | workers) as_api "$1" ;;
+    tunnel-key) tunnel_key ;;
+    worker-add) named "${2:-}" && worker_add "$2" ;;
+    worker-remove) named "${2:-}" && worker_remove "$2" ;;
     accounts | installations)
       (cd "$ETC" && "$python" -m forge_ci.admin "$1")
       ;;
@@ -551,6 +765,11 @@ admin() {
       for unit in api worker firewall; do
         printf '%-10s %s  %s\n' "$unit" "$(systemctl show -P ActiveState "forge-ci-$unit")" \
           "$(systemctl show -P StatusText "forge-ci-$unit")"
+      done
+      for unit in "$ETC"/tunnels/*.conf; do
+        [ -e "$unit" ] || continue
+        unit=$(basename "$unit" .conf)
+        printf '%-10s %s  %s\n' "$unit" "$(systemctl show -P ActiveState "forge-ci-tunnel@$unit")" "Connection to extra worker"
       done
       printf '\nRecent log\n'
       journalctl -q -u forge-ci-worker -u forge-ci-api -n 15 --no-pager -o short-iso
@@ -592,8 +811,15 @@ root() { [ "$(id -u)" = 0 ] || die "Run this step with sudo."; }
 
 uninstall() {
   root
+  local uid file
+  if [ "$ROLE" = worker ] && [ -e "$UNITS/forge-ci-api.service" ]; then
+    die "This server is not an extra worker any more. Nothing was removed from it."
+  fi
+  # Without this server they would keep running and wait for it.
+  for file in /etc/forge-ci/tunnels/*.conf; do
+    [ ! -e "$file" ] || die "Remove the extra workers first: forge workers remove $(basename "$file" .conf)"
+  done
   say "Removing Forge CI"
-  local uid
   systemctl disable -q --now forge-ci-image.timer forge-ci-worker.service forge-ci-api.service 2>/dev/null || true
   if uid=$(id -u forge-runner 2>/dev/null); then
     loginctl disable-linger forge-runner 2>/dev/null || true
@@ -608,6 +834,7 @@ uninstall() {
   rm -f -- '/etc/systemd/system/var-lib-forge\x2dci\x2dworker.mount' \
     /etc/systemd/system/forge-ci-api.service \
     /etc/systemd/system/forge-ci-worker.service \
+    '/etc/systemd/system/forge-ci-tunnel@.service' \
     /etc/systemd/system/forge-ci-firewall.service \
     /etc/systemd/system/forge-ci-image.service \
     /etc/systemd/system/forge-ci-image.timer \
@@ -615,8 +842,15 @@ uninstall() {
     /var/lib/systemd/timers/stamp-forge-ci-image.timer \
     /var/lib/forge-ci-worker.img
   rmdir /var/lib/forge-ci-worker 2>/dev/null || true
-  rm -rf -- /opt/forge-ci
+  rm -rf -- /opt/forge-ci /var/lib/forge-ci-tunnel /etc/forge-ci/tunnels
+  rm -f -- /etc/forge-ci/tunnel.key /etc/forge-ci/tunnel.key.pub
   userdel forge-runner 2>/dev/null || true
+  pkill -u forge-tunnel 2>/dev/null || true
+  userdel --force forge-tunnel 2>/dev/null || true
+  if [ -e "$SSHD_CONF" ]; then
+    rm -f -- "$SSHD_CONF"
+    systemctl reload ssh.service 2>/dev/null || true
+  fi
   systemctl daemon-reload
   [ ! -e /etc/forge-ci/masked-docker ] ||
     printf '%s\n' "Docker packages stay installed, and their root service stays off. To use it:" \
@@ -631,6 +865,7 @@ uninstall() {
   fi
 }
 
+ROLE=main
 action=${1:-check}
 shift || true
 if [ "$action" = admin ]; then
@@ -646,6 +881,7 @@ while (($#)); do
     --cpus=*) CPU=${1#*=} ;;
     --disk-gb=*) STORE_GB=${1#*=} ;;
     --reserve-mb=*) RESERVE=${1#*=} ;;
+    --role=worker) ROLE=worker ;;
     --purge) PURGE=yes ;;
     *) die "unknown option: $1" ;;
   esac
@@ -672,6 +908,7 @@ case $action in
     image
     start
     ;;
+  join) join ;;
   image) root && image ;;
   uninstall) uninstall ;;
   *) die "unknown action: $action" ;;
