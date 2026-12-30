@@ -880,6 +880,80 @@ main:has(.pr-detail) {
   background: var(--rail);
   font-weight: 600;
 }
+.md-body sup,
+.md-body sub {
+  font-size: 0.82em;
+}
+.md-img-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--rail);
+  border: 1px solid var(--edge);
+  vertical-align: middle;
+}
+.md-body a > .md-img-badge {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--edge));
+}
+.md-body a:hover > .md-img-badge {
+  border-color: var(--accent);
+}
+.md-details {
+  margin: 10px 0;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rail) 55%, var(--surface));
+  overflow: hidden;
+}
+.md-details > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 9px 13px;
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.md-details > summary::-webkit-details-marker {
+  display: none;
+}
+.md-details > summary::before {
+  content: "▸";
+  display: inline-block;
+  width: 12px;
+  color: var(--sub);
+  transition: transform 0.14s ease;
+}
+.md-details[open] > summary::before {
+  transform: rotate(90deg);
+}
+.md-details[open] > summary {
+  border-bottom: 1px solid var(--edge);
+  background: var(--rail);
+}
+.md-details-body {
+  padding: 12px 14px;
+  background: var(--surface);
+}
+.md-details-body > :first-child {
+  margin-top: 0;
+}
+.md-details-body > :last-child {
+  margin-bottom: 0;
+}
 
 /* Commits tab */
 .pr-commits {
