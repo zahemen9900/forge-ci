@@ -30,7 +30,7 @@ if "-O" in args:
         sys.exit(255)
     sys.exit(0)
 if os.path.exists("{refuse}"):
-    sys.exit("me@vps: Permission denied (publickey).")
+    sys.exit(open("{refuse}").read() or "me@vps: Permission denied (publickey).")
 class Health(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -40,10 +40,12 @@ class Health(http.server.BaseHTTPRequestHandler):
 port = int(args[args.index("-L") + 1].split(":")[1])
 server = http.server.HTTPServer(("127.0.0.1", port), Health)
 if "-f" in args:
-    if os.fork():
+    if child := os.fork():
+        # Before it returns, as ssh does.
+        with open("s", "w") as file:
+            file.write(str(child))
         os._exit(0)
     os.setsid()
-    open("s", "w").write(str(os.getpid()))
 server.serve_forever()
 """
 
@@ -82,7 +84,8 @@ def forge(monkeypatch, *words):
 
 def answers(port):
     try:
-        return httpx.get(f"http://127.0.0.1:{port}/health/live", timeout=1).status_code == 200
+        url = f"http://127.0.0.1:{port}/health/live"
+        return httpx.get(url, timeout=1, trust_env=False).status_code == 200
     except httpx.HTTPError:
         return False
 
@@ -144,11 +147,12 @@ def test_it_connects_again_after_the_network_was_lost(monkeypatch, opened, compu
     assert not answers(cli.DASHBOARD_PORT)
 
 
-def test_a_refused_login_is_not_repeated(monkeypatch, opened, computer):
+@pytest.mark.parametrize("answer", ["", "Received disconnect: Too many authentication failures"])
+def test_a_refused_login_is_not_repeated(monkeypatch, opened, computer, answer):
     """Many refused logins can get this computer blocked by the VPS."""
     forge(monkeypatch, "open")
     helper = dashboard.state()["pid"]
-    (computer / "refuse").touch()
+    (computer / "refuse").write_text(answer)
     os.kill(int((dashboard.folder() / "s").read_text()), signal.SIGKILL)
 
     def gone():
@@ -168,13 +172,16 @@ def test_a_failed_connection_says_why_and_leaves_nothing(monkeypatch, opened, co
 
 def test_close_never_stops_a_program_that_is_not_ours(monkeypatch, capsys):
     """After a restart of this computer, the old number can belong to anything."""
-    with subprocess.Popen(["sleep", "60"], start_new_session=True) as other:
-        folder = dashboard.folder()
+    folder = dashboard.folder()
+    # Even to a program that works with the same folder.
+    command = ["sh", "-c", "sleep 60; true", "x", str(folder / "log")]
+    with subprocess.Popen(command, start_new_session=True) as other:
         folder.mkdir(parents=True)
         (folder / "state.json").write_text(f'{{"pid": {other.pid}, "port": 1, "server": {{}}}}')
         forge(monkeypatch, "close")
+        time.sleep(0.1)
         assert other.poll() is None
-        other.kill()
+        os.killpg(other.pid, signal.SIGKILL)
     assert not folder.exists()
     assert "not open" in capsys.readouterr().out
 
@@ -186,6 +193,70 @@ def test_a_sign_in_link_needs_our_own_connection(monkeypatch, opened):
         patched.setattr(dashboard, "control", lambda _: False)
         assert dashboard.answers(cli.DASHBOARD_PORT)
         assert dashboard.running(VPS) is None
+
+
+def test_a_connection_lost_while_the_link_is_made_is_replaced(monkeypatch, opened, computer):
+    forge(monkeypatch, "open")
+
+    def sudo(*_, **__):
+        # Asking for the link takes a while, and it can even wait for a password.
+        os.killpg(dashboard.state()["pid"], signal.SIGKILL)
+        os.kill(int((dashboard.folder() / "s").read_text()), signal.SIGKILL)
+        until(lambda: not dashboard.taken(cli.DASHBOARD_PORT))
+        return LINK
+
+    monkeypatch.setattr(Server, "sudo", sudo)
+    forge(monkeypatch, "open")
+    assert len(opened) == len(connections(computer)) == 2
+    assert answers(cli.DASHBOARD_PORT)
+
+
+def test_two_at_once_leave_one_connection(computer):
+    """Whatever wins, forge close must be able to stop all of it."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        other = probe.getsockname()[1]
+    ports = (cli.DASHBOARD_PORT, other)
+    code = (
+        "import sys; from forge_cli import dashboard; from forge_cli.ssh import Server;"
+        "dashboard.start(Server('me@vps'), int(sys.argv[1]))"
+    )
+    started = [subprocess.Popen([sys.executable, "-c", code, str(p)]) for p in ports]
+    assert [p.wait(20) for p in started] == [0, 0]
+    assert sum(answers(p) for p in ports) == 1
+    dashboard.stop()
+    time.sleep(0.5)
+    assert not any(answers(p) for p in ports)
+
+
+def test_a_half_started_dashboard_is_cleaned_up(monkeypatch):
+    helpers = []
+    real = subprocess.Popen
+
+    def popen(command, **options):
+        process = real(command, **options)
+        if command[0] == "/bin/sh":
+            helpers.append(process)
+        return process
+
+    def full(*_):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(dashboard.json, "dumps", full)
+    with pytest.raises(OSError, match="No space"):
+        dashboard.start(VPS, cli.DASHBOARD_PORT)
+    assert helpers[0].wait(5)
+    assert not answers(cli.DASHBOARD_PORT) and not dashboard.folder().exists()
+
+
+def test_a_relative_key_still_works(monkeypatch, opened, computer):
+    monkeypatch.chdir(computer)
+    Server("me@vps", identity="keys/mine").save()
+    forge(monkeypatch, "open")
+    forge(monkeypatch, "open")
+    (only,) = connections(computer)
+    assert f"-i {computer}/keys/mine " in only
 
 
 def test_removing_forge_closes_the_dashboard(monkeypatch, opened):

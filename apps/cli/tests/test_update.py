@@ -77,6 +77,14 @@ def test_the_main_vps_goes_first_and_every_limit_stays(fleet, monkeypatch, capsy
     assert "Main VPS" not in out
 
 
+def test_a_worker_called_main_does_not_hide_the_main_vps(fleet, monkeypatch):
+    workers.store(MAIN, {"main": Server("me@main", 2222)})
+    fleet.listed = ["main"]
+    forge(monkeypatch, "--yes")
+    # Both have the same version here, so the order and the role are what matters.
+    assert [options for _, options in fleet.sent] == [[], ["--role=worker"]]
+
+
 def test_a_server_that_is_up_to_date_keeps_its_jobs(fleet, monkeypatch, capsys):
     fleet.versions["me@main"] = NEW
     forge(monkeypatch, "--yes")

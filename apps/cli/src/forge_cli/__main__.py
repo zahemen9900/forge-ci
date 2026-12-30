@@ -503,14 +503,16 @@ def tunnel(args: argparse.Namespace) -> None:
     """Open the dashboard and return. The connection stays in the background."""
     server = Server.load()
     port = dashboard.running(server)
-    ready = port is not None and args.local_port in (None, port)
-    if port is None or not ready:
+    if port is None or args.local_port not in (None, port):
         dashboard.stop()
         port = free_port(args.local_port)
     link = server.sudo("bash", INSTALLED, "admin", "login-link").strip()
     if not re.fullmatch(r"/api/v1/auth/local\?token=[A-Za-z0-9_-]+", link):
         raise Failure("The VPS returned an unexpected sign-in link.")
-    if not ready:
+    # Making the link takes a while, so a connection that worked before can be gone by now.
+    if dashboard.running(server) != port:
+        dashboard.stop()
+        port = free_port(args.local_port)
         dashboard.start(server, port)
         if not dashboard.answers(port, wait=30):
             dashboard.stop()
@@ -643,11 +645,11 @@ def update(args: argparse.Namespace) -> None:
     require_build()
     old, failed = outdated(main, always=folder is not None)
     if old:
-        names = ", ".join(old)
+        names = ", ".join(name for name, _ in old)
         question = f"Update {names}? Jobs that are running there will be stopped."
         if not args.yes and not (sys.stdin.isatty() and ui.yes(question)):
             raise Failure("  Your servers keep their version. Continue any time: forge update")
-    for name, server in old.items():
+    for name, server in old:
         ui.title(name)
         try:
             renew(name, server, [] if server is main else [workers.ROLE])
@@ -675,18 +677,18 @@ def renew(name: str, server: Server, options: list[str]) -> None:
     ui.good(f"{name} runs {found}")
 
 
-def outdated(main: Server, always: bool) -> tuple[dict[str, Server], list[str]]:
+def outdated(main: Server, always: bool) -> tuple[list[tuple[str, Server]], list[str]]:
     """Show what every server runs. Return those to update, and those that cannot be.
 
     The main VPS comes first, because it accepts older workers but not newer ones.
     """
     ui.title("Your servers")
     new = updates.version()
-    old: dict[str, Server] = {}
+    old = []
     failed = []
-    fleet = {f"{main.target} (main)": main}
-    fleet |= {f"{s.target} ({name})": s for name, s in workers.load(main).items()}
-    for name, server in fleet.items():
+    fleet = [(f"{main.target} (main)", main)]
+    fleet += [(f"{s.target} ({name})", s) for name, s in workers.load(main).items()]
+    for name, server in fleet:
         try:
             found, running = updates.installed(server, server is main)
         except Disconnected:
@@ -710,7 +712,7 @@ def outdated(main: Server, always: bool) -> tuple[dict[str, Server], list[str]]:
         else:
             state = "" if running else ", not running"
             print(f"  {ui.glyph('•', '-')} {name}  {found}{state} {ui.glyph('→', '->')} {new}")
-            old[name] = server
+            old.append((name, server))
     return old, failed
 
 
