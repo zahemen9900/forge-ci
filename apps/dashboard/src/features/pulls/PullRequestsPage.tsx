@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ChevronRight,
   ExternalLink,
@@ -12,12 +12,11 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
-import { Badge } from "../../components/ProjectPage";
 import { statusName } from "../../api/ci";
 import { runStatus } from "../runs/graph";
 import { HistoryStrip } from "../runs/HistoryStrip";
-import { Dot, When } from "../runs/JobActivity";
-import { duration, useNow } from "../runs/timing";
+import { When } from "../runs/JobActivity";
+import { useNow } from "../runs/timing";
 import {
   api,
   useProjects,
@@ -25,6 +24,7 @@ import {
   type Project,
   type Pull,
 } from "../../api/github";
+import { PullRequestView } from "./PullRequestView";
 
 function Empty() {
   return (
@@ -34,11 +34,17 @@ function Empty() {
     />
   );
 }
+
 export function PullRequestsPage() {
   const session = useSession();
+  const routeParams = useParams();
+  const [params] = useSearchParams();
+  const viewingPull = Boolean(
+    Number(routeParams.number) || Number(params.get("pull")),
+  );
   return (
     <div className="ci pull-page">
-      <h1>Pull requests</h1>
+      {!viewingPull && <h1>Pull requests</h1>}
       {session.isPending ? (
         <p role="status">Checking session…</p>
       ) : session.isError ? (
@@ -75,16 +81,15 @@ function Projects({ csrf, cacheId }: { csrf: string; cacheId: string }) {
     );
   if (!selected) return <Empty />;
   return (
-    <>
-      <Repository
-        cacheId={cacheId}
-        project={selected}
-        key={selected.id}
-        csrf={csrf}
-      />
-    </>
+    <Repository
+      cacheId={cacheId}
+      project={selected}
+      key={selected.id}
+      csrf={csrf}
+    />
   );
 }
+
 function Repository({
   project,
   csrf,
@@ -95,6 +100,10 @@ function Repository({
   cacheId: string;
 }) {
   const cache = useQueryClient();
+  const routeParams = useParams();
+  const [params] = useSearchParams();
+  const opened =
+    Number(routeParams.number) || Number(params.get("pull")) || null;
   const root = "projects/" + project.id;
   const refresh = useMutation({
     mutationFn: () => api(root + "/sync", csrf),
@@ -103,38 +112,42 @@ function Repository({
   const busy = ["pending", "processing"].includes(project.sync_status ?? "");
   return (
     <>
-      <div className="repo-tools">
-        <span>{project.role}</span>
-        <span role="status">
-          {busy
-            ? "Sync requested"
-            : project.failure
-              ? "Sync failed · " + project.failure
-              : project.active
-                ? project.synced
-                  ? "Checked GitHub at " +
-                    new Date(project.synced * 1000).toLocaleTimeString([], {
-                      hour: "numeric",
-                      minute: "2-digit",
-                    })
-                  : "Synchronized"
-                : "Awaiting sync"}
-        </span>
-        {project.role !== "viewer" && (
-          <button
-            disabled={busy || refresh.isPending}
-            onClick={() => refresh.mutate()}
-          >
-            <RefreshCw size={15} />
-            Refresh
-          </button>
-        )}
-      </div>
-      {refresh.isError && (
-        <p role="alert">Refresh failed. Check access and try again.</p>
+      {!opened && (
+        <>
+          <div className="repo-tools">
+            <span>{project.role}</span>
+            <span role="status">
+              {busy
+                ? "Sync requested"
+                : project.failure
+                  ? "Sync failed · " + project.failure
+                  : project.active
+                    ? project.synced
+                      ? "Checked GitHub at " +
+                        new Date(project.synced * 1000).toLocaleTimeString([], {
+                          hour: "numeric",
+                          minute: "2-digit",
+                        })
+                      : "Synchronized"
+                    : "Awaiting sync"}
+            </span>
+            {project.role !== "viewer" && (
+              <button
+                disabled={busy || refresh.isPending}
+                onClick={() => refresh.mutate()}
+              >
+                <RefreshCw size={15} />
+                Refresh
+              </button>
+            )}
+          </div>
+          {refresh.isError && (
+            <p role="alert">Refresh failed. Check access and try again.</p>
+          )}
+        </>
       )}
       {project.active ? (
-        <PullList cacheId={cacheId} project={project} />
+        <PullList cacheId={cacheId} project={project} opened={opened} />
       ) : (
         <EmptyState
           title="Repository unavailable"
@@ -144,6 +157,7 @@ function Repository({
     </>
   );
 }
+
 const views = [
   ["all", "All"],
   ["open", "Open"],
@@ -163,13 +177,20 @@ const nothing: Record<View, [string, string]> = {
 };
 
 const size = 25;
-const onPage = (list: Pull[], number: number) =>
-  list.slice(0, size).some((p) => p.number === number);
 
-function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
+function PullList({
+  project,
+  cacheId,
+  opened,
+}: {
+  project: Project;
+  cacheId: string;
+  opened: number | null;
+}) {
+  const navigate = useNavigate();
+  const routeParams = useParams();
   const [params, setParams] = useSearchParams();
   const view = views.find(([v]) => v === params.get("state"))?.[0] ?? "all";
-  const opened = Number(params.get("pull")) || null;
   const [offset, setOffset] = useState(0);
   const pulls = useQuery({
     queryKey: ["private", cacheId, project.id, project.synced, offset, view],
@@ -181,43 +202,51 @@ function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
     gcTime: 0,
     refetchInterval: 15000,
   });
-  // In the address, so Back from a run returns to the same place.
-  function go(next: { state?: View; pull?: number | null }) {
+
+  function buildSearch(next: { state?: View; pull?: number | null }) {
     const to = { state: view, pull: opened, ...next };
-    setParams(
-      {
-        project: String(project.id),
-        ...(to.state !== "all" ? { state: to.state } : {}),
-        ...(to.pull ? { pull: String(to.pull) } : {}),
-      },
-      { replace: true },
-    );
+    const nextParams = new URLSearchParams({ project: String(project.id) });
+    if (to.state !== "all") nextParams.set("state", to.state);
+    if (to.pull) nextParams.set("pull", String(to.pull));
+    return nextParams;
   }
+
+  function go(next: { state?: View; pull?: number | null }) {
+    const nextParams = buildSearch(next);
+    if (routeParams.number) {
+      navigate({ pathname: "/pulls", search: "?" + nextParams.toString() });
+    } else {
+      setParams(nextParams, { replace: next.pull === opened });
+    }
+  }
+
   // An older API ignores the choice and answers with open ones.
   const found = pulls.data?.filter(
     (p) => view === "all" || (p.state ?? "open") === view,
   );
-  // A link can name one that is on another page of the list.
-  const elsewhere = !!found && !!opened && !onPage(found, opened);
-  const linked = useQuery({
-    queryKey: ["private", cacheId, project.id, project.synced, "pull", opened],
-    queryFn: () => api<Pull>(`projects/${project.id}/pulls/${opened}`),
-    enabled: elsewhere,
-    retry: false,
-    gcTime: 0,
-    refetchInterval: 15000,
-  });
-  const listed = [
-    ...(elsewhere && linked.data ? [linked.data] : []),
-    ...(found?.slice(0, size) ?? []),
-  ];
+  const listed = found?.slice(0, size) ?? [];
+  const now = useNow(
+    !opened && listed.some((p) => p.runs?.some((r) => r.completed === null)),
+  );
+
+  if (opened) {
+    const seed = pulls.data?.find((p) => p.number === opened);
+    return (
+      <PullRequestView
+        key={opened}
+        project={project}
+        cacheId={cacheId}
+        number={opened}
+        seed={seed}
+        back={() => go({ pull: null })}
+      />
+    );
+  }
+
   function turn(to: number) {
     setOffset(to);
     go({ pull: null });
   }
-  const now = useNow(
-    listed.some((p) => p.runs?.some((r) => r.completed === null)),
-  );
   return (
     <>
       <div className="segments" role="group" aria-label="Show">
@@ -234,12 +263,6 @@ function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
           </button>
         ))}
       </div>
-      {elsewhere && linked.isPending && (
-        <p role="status">Loading pull request #{opened}…</p>
-      )}
-      {elsewhere && linked.isError && !linked.data && (
-        <p role="alert">Pull request #{opened} could not be loaded.</p>
-      )}
       {pulls.isPending ? (
         <p role="status">Loading pull requests…</p>
       ) : !found ? (
@@ -254,8 +277,7 @@ function PullList({ project, cacheId }: { project: Project; cacheId: string }) {
               project={project}
               pull={p}
               now={now}
-              open={p.number === opened}
-              toggle={() => go({ pull: p.number === opened ? null : p.number })}
+              open={() => go({ pull: p.number })}
             />
           ))}
         </section>
@@ -282,21 +304,13 @@ function PullRow({
   pull: p,
   now,
   open,
-  toggle,
 }: {
   project: Project;
   pull: Pull;
   now: number;
-  open: boolean;
-  toggle: () => void;
+  open: () => void;
 }) {
   const navigate = useNavigate();
-  const row = useRef<HTMLElement>(null);
-  const [linked] = useState(open);
-  useEffect(() => {
-    // Opened by a link from a run.
-    if (linked) row.current?.scrollIntoView?.({ block: "nearest" });
-  }, [linked]);
   const state = p.merged ? "merged" : (p.state ?? "open");
   const Icon = {
     merged: GitMerge,
@@ -311,12 +325,13 @@ function PullRow({
     "/runs?project=" + project.id + "&actions=" + run;
   const ended = p.merged ?? p.closed;
   return (
-    <article ref={row} data-pull={state} data-draft={p.draft || undefined}>
+    <article data-pull={state} data-draft={p.draft || undefined}>
       <Icon size={19} aria-hidden="true" />
       <div className="pull-main">
         <h2>
-          <button aria-expanded={open} onClick={toggle}>
-            {p.title}
+          <button onClick={open}>
+            <span>{p.title}</span>
+            <ChevronRight size={15} className="pull-open-chevron" aria-hidden="true" />
           </button>
         </h2>
         <p>
@@ -369,33 +384,6 @@ function PullRow({
       >
         <ExternalLink size={16} />
       </a>
-      {open && (
-        <div className="pull-more">
-          {runs.length > 0 && (
-            <ul>
-              {runs.map((r) => (
-                <li key={r.id}>
-                  <Link to={address(r.id)}>
-                    <Dot status={r.status} />
-                    <strong>{r.workflow}</strong>
-                    <code>{r.sha.slice(0, 8)}</code>
-                    <Badge status={r.status} />
-                    <span>{duration((r.completed ?? now) - r.created)}</span>
-                    <When at={r.created} />
-                    <ChevronRight size={16} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-          <dl>
-            <dt>Head SHA</dt>
-            <dd>{p.head_sha}</dd>
-            <dt>Base SHA</dt>
-            <dd>{p.base_sha}</dd>
-          </dl>
-        </div>
-      )}
     </article>
   );
 }

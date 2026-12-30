@@ -75,6 +75,7 @@ All routes below use `/api/v1`. Use the secure session cookie for browser access
 | GET /projects and /projects/{id} | Current member's allowlisted projects and sync status |
 | GET /projects/{id}/pulls?limit=50&offset=0&state=open | Active repository, PRs by descending number with their newest runs, up to 100 per page. `state` is `open`, `closed` or `all`. Closed PRs are listed while a run of theirs is kept, usually 30 days. The newest job of a repository is kept longer. |
 | GET /projects/{id}/pulls/{number} | Active repository, including previously observed closed PRs |
+| GET /projects/{id}/pulls/{number}/detail | Active repository, live PR description, commits, changed files & diffs, reviews, and comments merged with local Forge CI runs and jobs (ETag-cached, scoped to `pull_requests: read`, falls back to local data if GitHub is unavailable) |
 | POST /projects/{id}/sync | Maintainer or administrator. Reuse Idempotency-Key on retry. |
 | GET or POST /projects/{id}/credentials | Administrator browser session. POST accepts a scope of read or sync. |
 | POST /projects/{id}/credentials/{key}/rotate or DELETE /projects/{id}/credentials/{key} | Administrator browser session |
