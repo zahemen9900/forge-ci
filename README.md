@@ -59,7 +59,8 @@ Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm
 
 | Command | What it does |
 |---|---|
-| `forge open` | Open the dashboard on your computer |
+| `forge open` | Open the dashboard on your computer. It keeps running after you close the terminal. |
+| `forge close` | Stop the dashboard on your computer. CI keeps running. |
 | `forge update` | Update the command, your VPS and extra workers to the newest version |
 | `forge setup` | Go through setup again to change limits or use another VPS |
 | `forge github` | Pick a personal account or organization on GitHub and select repositories |
