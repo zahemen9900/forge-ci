@@ -1,5 +1,10 @@
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ChevronRight,
@@ -19,10 +24,15 @@ import { When } from "../runs/JobActivity";
 import { useNow } from "../runs/timing";
 import {
   api,
+  CACHE_GC_TIME,
+  PR_DETAIL_GC_TIME,
+  pullDetailKey,
+  pullDetailStaleTime,
   useProjects,
   useSession,
   type Project,
   type Pull,
+  type PullDetail,
 } from "../../api/github";
 import { PullRequestView } from "./PullRequestView";
 
@@ -187,21 +197,46 @@ function PullList({
   cacheId: string;
   opened: number | null;
 }) {
+  const cache = useQueryClient();
   const navigate = useNavigate();
   const routeParams = useParams();
   const [params, setParams] = useSearchParams();
   const view = views.find(([v]) => v === params.get("state"))?.[0] ?? "all";
   const [offset, setOffset] = useState(0);
+  const lastSynced = useRef(project.synced);
+  // Refresh cached PR lists in place when GitHub sync finishes, without flashing blank.
+  useEffect(() => {
+    if (project.synced && project.synced !== lastSynced.current) {
+      lastSynced.current = project.synced;
+      void cache.invalidateQueries({
+        queryKey: ["private", cacheId, project.id, "pulls"],
+      });
+    }
+  }, [cache, cacheId, project.id, project.synced]);
   const pulls = useQuery({
-    queryKey: ["private", cacheId, project.id, project.synced, offset, view],
+    queryKey: ["private", cacheId, project.id, "pulls", view, offset],
     queryFn: () =>
       api<Pull[]>(
         `projects/${project.id}/pulls?limit=26&offset=${offset}&state=${view}`,
       ),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    gcTime: CACHE_GC_TIME,
     retry: false,
-    gcTime: 0,
     refetchInterval: 15000,
   });
+
+  function prefetchPull(number: number) {
+    const key = pullDetailKey(cacheId, project.id, number);
+    const existing = cache.getQueryData<PullDetail>(key);
+    void cache.prefetchQuery({
+      queryKey: key,
+      queryFn: () =>
+        api<PullDetail>(`projects/${project.id}/pulls/${number}/detail`),
+      staleTime: pullDetailStaleTime(existing),
+      gcTime: PR_DETAIL_GC_TIME,
+    });
+  }
 
   function buildSearch(next: { state?: View; pull?: number | null }) {
     const to = { state: view, pull: opened, ...next };
@@ -230,7 +265,14 @@ function PullList({
   );
 
   if (opened) {
-    const seed = pulls.data?.find((p) => p.number === opened);
+    const seed =
+      pulls.data?.find((p) => p.number === opened) ??
+      cache
+        .getQueriesData<Pull[]>({
+          queryKey: ["private", cacheId, project.id, "pulls"],
+        })
+        .flatMap(([, list]) => list ?? [])
+        .find((p) => p.number === opened);
     return (
       <PullRequestView
         key={opened}
@@ -278,6 +320,7 @@ function PullList({
               pull={p}
               now={now}
               open={() => go({ pull: p.number })}
+              prefetch={() => prefetchPull(p.number)}
             />
           ))}
         </section>
@@ -304,13 +347,30 @@ function PullRow({
   pull: p,
   now,
   open,
+  prefetch,
 }: {
   project: Project;
   pull: Pull;
   now: number;
   open: () => void;
+  prefetch: () => void;
 }) {
   const navigate = useNavigate();
+  const hoverTimer = useRef<number | null>(null);
+  function schedulePrefetch() {
+    if (hoverTimer.current !== null) return;
+    hoverTimer.current = window.setTimeout(() => {
+      hoverTimer.current = null;
+      prefetch();
+    }, 150);
+  }
+  function cancelPrefetch() {
+    if (hoverTimer.current !== null) {
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+  }
+  useEffect(() => cancelPrefetch, []);
   const state = p.merged ? "merged" : (p.state ?? "open");
   const Icon = {
     merged: GitMerge,
@@ -329,7 +389,13 @@ function PullRow({
       <Icon size={19} aria-hidden="true" />
       <div className="pull-main">
         <h2>
-          <button onClick={open}>
+          <button
+            onClick={open}
+            onPointerEnter={schedulePrefetch}
+            onPointerLeave={cancelPrefetch}
+            onFocus={schedulePrefetch}
+            onBlur={cancelPrefetch}
+          >
             <span>{p.title}</span>
             <ChevronRight size={15} className="pull-open-chevron" aria-hidden="true" />
           </button>

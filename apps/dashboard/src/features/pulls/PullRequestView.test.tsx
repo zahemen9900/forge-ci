@@ -232,4 +232,44 @@ describe("PullRequestView", () => {
     ).toBeVisible();
     expect(screen.getByText("Unit tests")).toBeVisible();
   });
+
+  it("bypasses server cache with refresh=1 when clicking Refresh", async () => {
+    const user = userEvent.setup();
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(String(url));
+      return Response.json(
+        String(url).includes("refresh=1")
+          ? { ...detailFixture, title: "Updated diff inspector title" }
+          : detailFixture,
+      );
+    });
+    render(
+      <MemoryRouter initialEntries={["/pulls?project=11&pull=42"]}>
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <PullRequestView
+            project={project}
+            cacheId="test"
+            number={42}
+            back={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByRole("heading", { name: /Add streaming diff inspector/ }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(
+      await screen.findByRole("heading", { name: /Updated diff inspector title/ }),
+    ).toBeVisible();
+    expect(urls).toEqual([
+      "/api/v1/projects/11/pulls/42/detail",
+      "/api/v1/projects/11/pulls/42/detail?refresh=1",
+    ]);
+  });
 });

@@ -4,6 +4,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
@@ -22,6 +23,9 @@ from .settings import Project
 
 PERMISSIONS = {"pull_requests": "read"}
 CACHED = 512
+DETAIL_CACHED = 256
+OPEN_TTL = 30.0
+CLOSED_TTL = 300.0
 MAX_PAGES = 3
 MAX_REVIEW_PAGES = 2
 MAX_PATCH_CHARS = 200_000
@@ -84,6 +88,7 @@ class GitHubPulls:
         self._lock = threading.Lock()
         self.tokens: dict[str, tuple[float, str]] = {}
         self.cache: dict[str, tuple[str, Any, bool]] = {}
+        self.detail_cache: dict[tuple[int, int, str, int], tuple[float, dict[str, Any]]] = {}
 
     def token(self, p: Project) -> str:
         key = f"pr:{p.id}:{p.installation}"
@@ -150,7 +155,36 @@ class GitHubPulls:
                 truncated = True
         return items, truncated
 
-    def detail(self, p: Project, number: int) -> dict[str, Any]:
+    def _remember_detail(
+        self, key: tuple[int, int, str, int], ttl: float, data: dict[str, Any]
+    ) -> None:
+        with self._lock:
+            self.detail_cache.pop(key, None)
+            self.detail_cache[key] = (time.monotonic() + ttl, data)
+            while len(self.detail_cache) > DETAIL_CACHED:
+                del self.detail_cache[next(iter(self.detail_cache))]
+
+    def _issue_comments(self, p: Project, number: int) -> tuple[list[Any], bool]:
+        try:
+            return self.paginate(p, f"/issues/{number}/comments", MAX_PAGES)
+        except SyncFailure as exc:
+            if exc.code in ("access_denied", "not_found"):
+                return [], False
+            raise
+
+    def detail(self, p: Project, number: int, *, refresh: bool = False) -> dict[str, Any]:
+        cache_key = (p.id, p.installation, p.name, number)
+        if not refresh:
+            with self._lock:
+                cached = self.detail_cache.get(cache_key)
+                if cached is not None:
+                    expires, payload = cached
+                    if expires > time.monotonic():
+                        self.detail_cache.pop(cache_key, None)
+                        self.detail_cache[cache_key] = cached
+                        return dict(payload)
+                    self.detail_cache.pop(cache_key, None)
+
         raw, _ = self.read(p, f"/pulls/{number}")
         if not isinstance(raw, dict):
             raise ValueError("Expected pull request object")
@@ -164,21 +198,19 @@ class GitHubPulls:
 
         pr_url = safe_url(p, raw.get("html_url"), f"https://github.com/{p.name}/pull/{number}")
 
-        raw_commits, commits_truncated = self.paginate(p, f"/pulls/{number}/commits", MAX_PAGES)
-        raw_files, files_truncated = self.paginate(p, f"/pulls/{number}/files", MAX_PAGES)
-        raw_reviews, _ = self.paginate(p, f"/pulls/{number}/reviews", MAX_REVIEW_PAGES)
-        raw_review_comments, review_comments_truncated = self.paginate(
-            p, f"/pulls/{number}/comments", MAX_PAGES
-        )
-        try:
-            raw_comments, comments_truncated = self.paginate(
-                p, f"/issues/{number}/comments", MAX_PAGES
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            f_commits = pool.submit(self.paginate, p, f"/pulls/{number}/commits", MAX_PAGES)
+            f_files = pool.submit(self.paginate, p, f"/pulls/{number}/files", MAX_PAGES)
+            f_reviews = pool.submit(self.paginate, p, f"/pulls/{number}/reviews", MAX_REVIEW_PAGES)
+            f_review_comments = pool.submit(
+                self.paginate, p, f"/pulls/{number}/comments", MAX_PAGES
             )
-        except SyncFailure as exc:
-            if exc.code in ("access_denied", "not_found"):
-                raw_comments, comments_truncated = [], False
-            else:
-                raise
+            f_comments = pool.submit(self._issue_comments, p, number)
+            raw_commits, commits_truncated = f_commits.result()
+            raw_files, files_truncated = f_files.result()
+            raw_reviews, _ = f_reviews.result()
+            raw_review_comments, review_comments_truncated = f_review_comments.result()
+            raw_comments, comments_truncated = f_comments.result()
 
         commits: list[PullCommit] = []
         for item in raw_commits:
@@ -322,7 +354,7 @@ class GitHubPulls:
         merged_by = safe_login(raw["merged_by"]) if isinstance(raw.get("merged_by"), dict) else None
         mergeable_state = raw.get("mergeable_state")
 
-        return dict(
+        result = dict(
             number=number,
             title=label(raw["title"]),
             body=safe_text(raw.get("body")),
@@ -360,3 +392,6 @@ class GitHubPulls:
             github_available=True,
             github_error=None,
         )
+        ttl = CLOSED_TTL if raw["state"] == "closed" else OPEN_TTL
+        self._remember_detail(cache_key, ttl, result)
+        return dict(result)

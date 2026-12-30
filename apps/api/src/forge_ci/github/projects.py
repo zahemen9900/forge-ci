@@ -228,7 +228,9 @@ def jobs_of(db: Connection, project: int, number: int) -> list[PullJob]:
 
 
 @router.get("/{project_id}/pulls/{number}/detail")
-def pull_detail(request: Request, project_id: int, number: int) -> PullDetail:
+def pull_detail(
+    request: Request, project_id: int, number: int, refresh: bool = False
+) -> PullDetail:
     if not 0 < number < 2**63:
         raise HTTPException(404)
     with request.app.state.engine.connect() as db:
@@ -266,7 +268,7 @@ def pull_detail(request: Request, project_id: int, number: int) -> PullDetail:
     error_code: str | None = None
     if pulls_api is not None:
         try:
-            live = pulls_api.detail(p, number)
+            live = pulls_api.detail(p, number, refresh=refresh)
             return PullDetail(
                 **live,
                 simulated_lanes=local_lanes,

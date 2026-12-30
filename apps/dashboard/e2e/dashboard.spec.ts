@@ -682,3 +682,143 @@ test("pull request detail view shows commits, comments, reviews, and diffs", asy
     ).toBe(true);
   }
 });
+
+test("navigating across pages and pull requests reuses cached data without reloading", async ({
+  page,
+}) => {
+  const now = Math.floor(Date.now() / 1000);
+  const sha = "d".repeat(40);
+  const counts: Record<string, number> = {};
+  let version = 1;
+  await page.route("**/api/v1/**", (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.slice(8);
+    const key = path + (url.searchParams.get("refresh") ? "?refresh=1" : "");
+    counts[key] = (counts[key] ?? 0) + 1;
+    if (path === "session")
+      return route.fulfill({
+        json: { configured: true, login: "alice", cache_id: "alice-1", csrf: "x" },
+      });
+    if (path === "projects")
+      return route.fulfill({
+        json: [
+          {
+            id: 5,
+            name: "acme/app",
+            active: true,
+            has_runs: true,
+            role: "administrator",
+          },
+        ],
+      });
+    if (path === "projects/5/pulls")
+      return route.fulfill({
+        json: [
+          {
+            number: 132,
+            title: "Cached pull request",
+            author: "alice",
+            state: "open",
+            draft: false,
+            head_sha: sha,
+            base_sha: "b".repeat(40),
+            ref: "feat/cache",
+            fork: false,
+            simulated_lanes: [],
+            runs: [],
+          },
+        ],
+      });
+    if (path === "projects/5/pulls/132/detail") {
+      if (url.searchParams.get("refresh") === "1") version = 2;
+      return route.fulfill({
+        json: {
+          number: 132,
+          title:
+            version === 1
+              ? "Cached pull request"
+              : "Refreshed pull request",
+          body: "Cached body",
+          author: "alice",
+          state: "open",
+          draft: false,
+          head_sha: sha,
+          base_sha: "b".repeat(40),
+          ref: "feat/cache",
+          base_ref: "main",
+          fork: false,
+          created: now - 3600,
+          updated: now - 100,
+          closed: null,
+          merged: null,
+          merged_by: null,
+          mergeable_state: "clean",
+          labels: [],
+          assignees: [],
+          requested_reviewers: [],
+          additions: 5,
+          deletions: 1,
+          changed_files: 1,
+          commits_count: 1,
+          url: "https://github.com/acme/app/pull/132",
+          simulated_lanes: [],
+          runs: [],
+          jobs: [],
+          commits: [],
+          commits_truncated: false,
+          files: [],
+          files_truncated: false,
+          comments: [],
+          comments_truncated: false,
+          reviews: [],
+          review_comments: [],
+          review_comments_truncated: false,
+          github_available: true,
+          github_error: null,
+        },
+      });
+    }
+    if (path === "projects/5/actions")
+      return route.fulfill({
+        json: { enabled: true, runs_on: ["self-hosted"], failure: null, jobs: [] },
+      });
+    if (path === "storage")
+      return route.fulfill({
+        json: { cache: 1024, logs: 0, artifacts: 0, unmeasured: 0, network: null },
+      });
+    return route.fulfill({ json: [] });
+  });
+
+  // Load Pull requests list -> open PR #132 -> visit Overview & Workers -> return to Pull requests & PR #132.
+  await page.goto("/pulls?project=5");
+  await expect(page.getByText("Cached pull request")).toBeVisible();
+  await page.getByRole("button", { name: "Cached pull request" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Cached pull request/ }),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.getByRole("link", { name: "Workers", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Workers", exact: true }),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "Pull requests", exact: true }).click();
+  await expect(page.getByText("Cached pull request")).toBeVisible();
+  await page.getByRole("button", { name: "Cached pull request" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Cached pull request/ }),
+  ).toBeVisible();
+
+  // Neither the PR list nor the PR detail view refetched on navigation back.
+  expect(counts["projects/5/pulls"]).toBe(1);
+  expect(counts["projects/5/pulls/132/detail"]).toBe(1);
+
+  // Explicit Refresh bypasses cache with refresh=1 and updates the view in place.
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Refreshed pull request/ }),
+  ).toBeVisible();
+  expect(counts["projects/5/pulls/132/detail?refresh=1"]).toBe(1);
+});

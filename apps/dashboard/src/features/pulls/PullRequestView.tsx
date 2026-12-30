@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
@@ -30,6 +30,10 @@ import {
 } from "lucide-react";
 import {
   api,
+  CACHE_GC_TIME,
+  PR_DETAIL_GC_TIME,
+  pullDetailKey,
+  pullDetailStaleTime,
   type Project,
   type Pull,
   type PullComment,
@@ -158,18 +162,33 @@ export function PullRequestView({
   seed?: Pull;
   back: () => void;
 }) {
+  const cache = useQueryClient();
   const [params, setParams] = useSearchParams();
   const tab = TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "overview";
   const [focusFile, setFocusFile] = useState<string | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
 
+  const queryKey = pullDetailKey(cacheId, project.id, number);
   const detailQuery = useQuery({
-    queryKey: ["private", cacheId, project.id, "pull-detail", number],
+    queryKey,
     queryFn: () =>
       api<PullDetail>(`projects/${project.id}/pulls/${number}/detail`),
     retry: false,
-    gcTime: 0,
-    refetchInterval: 30000,
+    staleTime: (query) => pullDetailStaleTime(query.state.data),
+    gcTime: PR_DETAIL_GC_TIME,
+    refetchInterval: (query) =>
+      query.state.data?.state === "closed" ? false : 60_000,
+  });
+
+  // Explicit Refresh bypasses both client staleTime and server TTL cache.
+  const forceRefresh = useMutation({
+    mutationFn: () =>
+      api<PullDetail>(
+        `projects/${project.id}/pulls/${number}/detail?refresh=1`,
+      ),
+    onSuccess: (fresh) => {
+      cache.setQueryData(queryKey, fresh);
+    },
   });
 
   // Fallback to the summary endpoint if an older API doesn't expose /detail.
@@ -178,7 +197,8 @@ export function PullRequestView({
     queryFn: () => api<Pull>(`projects/${project.id}/pulls/${number}`),
     enabled: detailQuery.isError && !seed,
     retry: false,
-    gcTime: 0,
+    staleTime: 60_000,
+    gcTime: CACHE_GC_TIME,
   });
 
   const detail: PullDetail | undefined =
@@ -291,12 +311,16 @@ export function PullRequestView({
         </button>
         <div className="pr-nav-actions">
           <button
-            disabled={detailQuery.isFetching}
-            onClick={() => detailQuery.refetch()}
+            disabled={detailQuery.isFetching || forceRefresh.isPending}
+            onClick={() => forceRefresh.mutate()}
           >
             <RefreshCw
               size={14}
-              className={detailQuery.isFetching ? "spin" : undefined}
+              className={
+                detailQuery.isFetching || forceRefresh.isPending
+                  ? "spin"
+                  : undefined
+              }
             />
             Refresh
           </button>
@@ -396,6 +420,12 @@ export function PullRequestView({
           </div>
         )}
       </header>
+
+      {forceRefresh.isError && (
+        <p role="alert">
+          Could not refresh pull request details. Showing cached data.
+        </p>
+      )}
 
       {!loadingLive && !detail.github_available && (
         <div className="pr-notice warn" role="status">

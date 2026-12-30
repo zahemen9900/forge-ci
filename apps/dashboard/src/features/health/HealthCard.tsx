@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, type Project } from "../../api/github";
+import { api, CACHE_GC_TIME, type Project } from "../../api/github";
 import { ChevronRight, RefreshCw, Server, X } from "lucide-react";
 import { useHealth } from "./useHealth";
 const labels = {
@@ -76,8 +76,9 @@ export function HealthCard({
     enabled: open && admin,
     queryFn: () => api<Metrics>("projects/" + project?.id + "/server"),
     refetchInterval: open && admin ? 15000 : false,
+    staleTime: 10_000,
+    gcTime: CACHE_GC_TIME,
     retry: false,
-    gcTime: 0,
   });
   const data = host.data;
   return (
