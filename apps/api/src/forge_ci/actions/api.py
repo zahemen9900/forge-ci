@@ -49,6 +49,25 @@ def identify(req: Request, db: Connection) -> ActionsWorker:
     raise HTTPException(401)
 
 
+@router.post(PREFIX + "/boot")
+def boot(request: Request) -> dict[str, bool]:
+    """Close any runner rows orphaned by a previous process of this serial worker."""
+    engine = request.app.state.engine
+    with engine.connect() as db:
+        identify(request, db)
+    with transaction(engine) as db:
+        w = identify(request, db)
+        now = int(time.time())
+        orphaned = db.execute(
+            text("""UPDATE runners SET status='infrastructure_error',ended=:now
+            WHERE worker=:id AND ended IS NULL"""),
+            dict(id=w.id, now=now),
+        ).rowcount
+    if orphaned:
+        request.app.state.wake_actions(1.05)
+    return OK
+
+
 @router.post(PREFIX + "/poll")
 def poll(request: Request, body: Registration) -> RunnerPoll:
     engine = request.app.state.engine
@@ -152,16 +171,23 @@ def usage(request: Request, body: UsageReport) -> dict[str, bool]:
 
 
 @router.get("/api/v1/projects/{project_id}/actions")
-def jobs(request: Request, project_id: int) -> Row:
+def jobs(request: Request, project_id: int, run: int | None = None) -> Row:
+    """The runs of the newest jobs, or one run that may be older. Runs are always whole."""
+    if run is not None and not 0 < run < 2**63:
+        raise HTTPException(404)
     with request.app.state.engine.connect() as db:
         _, p = access(request, db, project_id)
         cfg: Actions | None = request.app.state.settings.actions
         found = rows(
             db,
-            """SELECT id,run_id,workflow,name,branch,sha,event,url,status,conclusion,runnable,
-            created,started,completed FROM actions_jobs WHERE project=:p
-            ORDER BY created DESC,id DESC LIMIT 100""",
+            """SELECT j.id,run_id,workflow,name,branch,sha,event,url,j.status,conclusion,runnable,
+            created,j.started,completed,pull,worker FROM actions_jobs j
+            LEFT JOIN runners ON runners.id=substr(runner,7) AND runner LIKE 'forge-%'
+            WHERE j.project=:p AND run_id IN (SELECT run_id FROM (SELECT run_id FROM actions_jobs
+            WHERE project=:p AND (:run IS NULL OR run_id=:run)
+            ORDER BY created DESC,id DESC LIMIT 100)) ORDER BY created DESC,j.id DESC""",
             p=p.id,
+            run=run,
         )
     for job in found:
         job["runnable"] = bool(job["runnable"])

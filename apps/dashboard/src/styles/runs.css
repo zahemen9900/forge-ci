@@ -1,0 +1,713 @@
+/* Room for a graph beside its details. */
+main:has(.workflows, .run-view) {
+  width: 95%;
+  max-width: 1760px;
+}
+.with-icon,
+.commit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ci .commit button {
+  padding: 4px;
+  border-color: transparent;
+  background: none;
+  color: var(--sub);
+}
+.badge[data-status="running"]:before {
+  width: 10px;
+  height: 10px;
+  background: none;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+}
+
+/* The top of a job: name, links, then time and date. */
+.job-top {
+  container-type: inline-size;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 16px 20px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+}
+.job-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.job-bar h2 {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.job-links,
+.view-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ci .job-links a,
+.ci .job-close,
+.ci .view-actions button,
+.ci .run-head :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.ci .job-links a:hover,
+.ci button.job-close:hover:not(:disabled),
+.ci .run-head :is(a, button):hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--tint);
+  text-decoration: none;
+}
+.ci button:is(.job-close, [aria-label="Close workflow"]) {
+  padding: 5px 7px;
+}
+@container (max-width: 470px) {
+  .job-links {
+    order: 1;
+    width: 100%;
+  }
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+}
+.facts dt {
+  font-size: 12px;
+  color: var(--sub);
+}
+.facts dd {
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+.job-top .facts {
+  margin-top: 12px;
+}
+.inspector {
+  padding: 18px 20px 24px;
+}
+.inspector .identity {
+  gap: 8px 14px;
+  margin-bottom: 18px;
+}
+.inspector .log-note {
+  background: var(--rail);
+  padding: 14px;
+  border-radius: 8px;
+}
+.job-dialog {
+  width: min(680px, 94vw);
+}
+
+/* Workflows beside every job, or beside one workflow's graph. */
+.workflows,
+.servers {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.side-list {
+  position: sticky;
+  top: 16px;
+  display: grid;
+  gap: 4px;
+}
+.side-list h2 {
+  min-height: 38px;
+  margin-bottom: 11px;
+}
+.ci .side-list button {
+  width: 100%;
+  gap: 11px;
+  padding: 9px 11px;
+  text-align: left;
+  border-color: transparent;
+  background: none;
+}
+.ci .side-list button:hover:not(:disabled) {
+  background: var(--rail);
+  color: var(--ink);
+}
+.ci .side-list button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.side-list span {
+  min-width: 0;
+}
+.side-list strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ci .side-list small {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ci section.workflow-view.workflow-view {
+  padding: 0;
+  overflow: clip;
+}
+.view-bar,
+.view-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+}
+.view-bar {
+  border-bottom: 1px solid var(--edge);
+}
+.view-foot {
+  border-top: 1px solid var(--edge);
+}
+.stagebox {
+  display: flex;
+  height: clamp(400px, calc(100dvh - 330px), 760px);
+}
+.stagebox .canvas {
+  flex: 1;
+  min-width: 0;
+}
+.drawer {
+  flex: 0 0 min(430px, 48%);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--edge);
+}
+.history-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.history-strip small {
+  margin-right: 8px;
+}
+.ci .history-strip button {
+  width: 14px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--state) 62%, var(--surface));
+}
+.ci .history-strip button:hover:not(:disabled) {
+  background: var(--state);
+}
+.ci .history-strip button[aria-pressed="true"] {
+  background: var(--state);
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--state);
+}
+
+/* What a bar in the strip stands for. */
+.run-tip {
+  position: fixed;
+  z-index: 6;
+  width: max-content;
+  max-width: min(310px, calc(100vw - 20px));
+  padding: 12px 14px 10px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 11px;
+  box-shadow: 0 14px 34px #15161738;
+  font-size: 13px;
+}
+.run-tip:after {
+  content: "";
+  position: absolute;
+  left: var(--point);
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  border: solid var(--edge);
+  border-width: 0 1px 1px 0;
+  bottom: -6px;
+  transform: translateX(-50%) rotate(45deg);
+}
+.run-tip[data-side="below"]:after {
+  top: -6px;
+  bottom: auto;
+  border-width: 1px 0 0 1px;
+}
+.tip-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--edge);
+}
+.tip-top strong {
+  color: var(--state);
+}
+.tip-top span {
+  margin-left: auto;
+  padding-left: 18px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+.run-tip p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  color: var(--sub);
+}
+.run-tip p span {
+  overflow-wrap: anywhere;
+}
+.run-tip svg {
+  flex-shrink: 0;
+}
+.run-tip p.tip-failed {
+  color: var(--red);
+}
+.run-tip footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 10px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.run-tip footer span {
+  color: var(--accent);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .run-tip {
+    animation: menu 0.12s ease-out;
+  }
+}
+
+/* One server at a time, beside the list of them. */
+.server {
+  min-width: 0;
+}
+.ci .server > section {
+  margin: 0 0 16px;
+}
+.server-light {
+  width: 9px;
+  height: 9px;
+  margin: 0 5px;
+  border-radius: 50%;
+  background: var(--sub);
+  flex-shrink: 0;
+}
+.server-light[data-on] {
+  background: var(--green);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 20%, transparent);
+}
+.server-light[data-busy] {
+  background: var(--amber);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 22%, transparent);
+}
+.servers-total {
+  margin: 10px 11px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--edge);
+  color: var(--sub);
+  font-size: 12.5px;
+}
+.server-jobs ul {
+  list-style: none;
+  margin: 10px 0 -8px;
+  padding: 0;
+}
+.server-jobs li + li {
+  border-top: 1px solid var(--edge);
+}
+.ci .server-jobs a {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1.2fr) minmax(0, 1.4fr) 70px 180px;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 11px 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+.ci .server-jobs a:hover strong {
+  color: var(--accent);
+}
+.server-jobs :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.server-jobs time {
+  text-align: right;
+  color: var(--sub);
+  font-size: 12.5px;
+}
+@media (max-width: 750px) {
+  .ci .server-jobs a {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+  }
+  .server-jobs :is(small, time) {
+    display: none;
+  }
+  .servers-total {
+    display: none;
+  }
+}
+
+/* One run across the page. */
+.ci:has(.run-view) > h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+main:has(.run-view) {
+  padding: 20px 0;
+}
+.run-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.run-head h2 {
+  font-size: 20px;
+  flex-wrap: wrap;
+}
+.run-head h2 code {
+  color: var(--sub);
+}
+.run-head > a {
+  margin-left: auto;
+}
+.run-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(350px, 1fr);
+  height: max(560px, calc(100dvh - 68px - 90px));
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  overflow: clip;
+}
+.run-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-right: 1px solid var(--edge);
+}
+.run-main .canvas {
+  flex: 1;
+  min-height: 0;
+}
+.run-facts {
+  padding: 16px 20px 18px;
+  gap: 14px 32px;
+  border-top: 1px solid var(--edge);
+}
+.run-side {
+  overflow: auto;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+.run-side .blank {
+  min-height: 100%;
+}
+
+/* The canvas. */
+.canvas {
+  height: 100%;
+  background: radial-gradient(
+    ellipse at 50% 0%,
+    color-mix(in srgb, var(--orange) 6%, var(--bg)),
+    var(--bg) 62%
+  );
+}
+.canvas .react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: color-mix(
+    in srgb,
+    var(--sub) 58%,
+    transparent
+  );
+  --xy-attribution-background-color: transparent;
+}
+.canvas .react-flow__attribution a {
+  color: var(--sub);
+  padding: 0;
+  font-size: 10px;
+}
+.canvas-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 11.5px;
+  pointer-events: none;
+}
+.canvas .react-flow__controls {
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow: none;
+}
+.ci .canvas .react-flow__controls-button {
+  width: 30px;
+  height: 30px;
+  padding: 8px;
+  border: 0;
+  border-radius: 0;
+  color: var(--sub);
+  background: var(--surface);
+}
+.ci .canvas .react-flow__controls-button + .react-flow__controls-button {
+  border-top: 1px solid var(--edge);
+}
+.flow-stage,
+.ci button.flow-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 0 12px;
+  text-align: left;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--state) 45%, var(--edge));
+  border-radius: 13px;
+  box-shadow: 0 3px 10px #0000000f;
+  transition:
+    border-color 0.25s,
+    box-shadow 0.25s,
+    background 0.25s;
+}
+.flow-stage.start {
+  --state: var(--orange);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--orange) 5%, var(--surface));
+}
+.flow-stage.start > svg {
+  color: var(--accent);
+}
+.ci button.flow-stage:hover:not(:disabled) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--state) 7%, var(--surface));
+  border-color: var(--state);
+}
+.ci button.flow-stage[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--orange);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--orange) 28%, transparent);
+}
+.ci button.flow-stage:disabled {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--edge);
+  background: color-mix(in srgb, var(--surface) 70%, var(--bg));
+  box-shadow: none;
+}
+.flow-stage[data-state="skipped"] strong,
+.flow-stage:disabled strong {
+  color: var(--sub);
+}
+.flow-stage > span {
+  min-width: 0;
+}
+.flow-stage :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-stage strong {
+  font-size: 13.5px;
+}
+.ci .flow-stage small {
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.ci button.flow-stage[data-state="running"] {
+  background: color-mix(in srgb, var(--amber) 9%, var(--surface));
+  border-color: var(--amber);
+  overflow: hidden;
+}
+.flow-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--amber);
+  transition: width 1s linear;
+}
+.flow-progress[data-unknown] {
+  width: 35%;
+}
+.canvas .react-flow__handle {
+  width: 7px;
+  height: 7px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border: 1.5px solid color-mix(in srgb, var(--sub) 60%, var(--surface));
+}
+.canvas .link {
+  stroke-width: 1.8;
+  stroke: color-mix(in srgb, var(--sub) 45%, transparent);
+  transition: stroke 0.4s;
+}
+.canvas .link.waiting {
+  stroke-dasharray: 4 5;
+}
+.canvas .link.done {
+  stroke: color-mix(in srgb, var(--green) 75%, transparent);
+}
+.canvas .link.running {
+  stroke: color-mix(in srgb, var(--amber) 70%, transparent);
+}
+/* One dash of no length with round ends, so it draws a dot. */
+.spark {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-dasharray: 0 100;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spark {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spark {
+    animation: travel 1.6s linear infinite;
+  }
+  @keyframes travel {
+    to {
+      stroke-dashoffset: -100;
+    }
+  }
+  .badge[data-status="running"]:before {
+    animation: rotate 0.9s linear infinite;
+  }
+  .ci button.flow-stage[data-state="running"] {
+    animation: glow 2.2s ease-in-out infinite;
+  }
+  .flow-progress[data-unknown] {
+    animation: sweep 1.5s ease-in-out infinite alternate;
+  }
+  .drawer {
+    animation: slide 0.2s ease-out;
+  }
+  @keyframes glow {
+    50% {
+      box-shadow: 0 0 26px color-mix(in srgb, var(--amber) 34%, transparent);
+    }
+  }
+  @keyframes sweep {
+    to {
+      left: 65%;
+    }
+  }
+  @keyframes slide {
+    from {
+      transform: translateX(28px);
+      opacity: 0;
+    }
+  }
+}
+@media (max-width: 1240px) {
+  .workflows .job-line button {
+    grid-template-columns: 18px minmax(0, 2fr) minmax(0, 1fr) 110px 0.7fr;
+  }
+  .workflows .job-line button > small {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  .workflows,
+  .servers {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .side-list {
+    position: static;
+    display: flex;
+    overflow-x: auto;
+    padding: 4px;
+    margin: -4px;
+  }
+  .side-list h2 {
+    display: none;
+  }
+  .ci .side-list button {
+    width: auto;
+    max-width: 210px;
+    flex-shrink: 0;
+    border-color: var(--edge);
+  }
+  .stagebox:has(.drawer) {
+    display: block;
+    height: auto;
+  }
+  .stagebox:has(.drawer) .canvas {
+    height: 360px;
+  }
+  .drawer {
+    border-left: 0;
+    border-top: 1px solid var(--edge);
+  }
+  .run-split {
+    display: block;
+    height: auto;
+  }
+  .run-main {
+    border-right: 0;
+  }
+  .run-main .canvas {
+    flex: none;
+    height: 400px;
+  }
+  .run-side {
+    overflow: visible;
+    border-top: 1px solid var(--edge);
+  }
+  .run-side .blank {
+    min-height: 260px;
+  }
+}
+@media (max-width: 750px) {
+  .workflows .job-line button {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+  }
+  .canvas-hint {
+    display: none;
+  }
+}

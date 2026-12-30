@@ -107,7 +107,7 @@ def test_push(client):
     assert rows(client)[0]["head_sha"] == SHA
 
 
-def reconcile(client, prs=None, failure=None):
+def reconcile(client, prs=None, failure=None, closed=None):
     import httpx
     from forge_ci.github.sync import process_one
 
@@ -122,6 +122,11 @@ def reconcile(client, prs=None, failure=None):
         assert req.headers["authorization"] == "Bearer fixture-token"
         if req.url.path == "/repos/acme/one":
             return httpx.Response(200, json=REPO)
+        if req.url.path.startswith("/repos/acme/one/pulls/"):
+            found = (closed or {}).get(int(req.url.path.rsplit("/", 1)[1]))
+            if found == 429:
+                return httpx.Response(429, headers={"Retry-After": "30"})
+            return httpx.Response(200, json=found) if found else httpx.Response(404)
         assert req.url.path == "/repos/acme/one/pulls"
         return httpx.Response(200, json=prs if prs is not None else [PR])
 
@@ -147,6 +152,74 @@ def test_sync_and_stale(client):
     send(client, dict(EVENT, action="closed"))
     reconcile(client, [])
     assert rows(client, "select state from pulls")[0]["state"] == "closed"
+
+
+def test_closed_pull_requests_are_asked_about_until_known(client):
+    send(client)
+    reconcile(client)
+    # GitHub refused, which must not fail the sync or claim how it ended.
+    send(client)
+    reconcile(client, [])
+    [row] = rows(client, "select state,closed,merged from pulls")
+    assert dict(row) == dict(state="closed", closed=None, merged=None)
+    assert rows(client)[-1]["status"] == "done"
+    ended = dict(PR, state="closed", closed_at="2026-12-28T10:00:00Z", title="Renamed")
+    merged = dict(ended, merged_at="2026-12-28T10:00:00Z")
+    send(client)
+    reconcile(client, [], closed={7: merged})
+    [row] = rows(client, "select state,closed,merged,title from pulls")
+    assert row["closed"] == row["merged"] == 1798452000
+    assert (row["state"], row["title"]) == ("closed", "Renamed")
+    # Known now, so GitHub is not asked again.
+    send(client)
+    reconcile(client, [], closed={7: dict(ended, title="Asked again")})
+    assert rows(client, "select title from pulls")[0]["title"] == "Renamed"
+    # Reopened.
+    send(client)
+    reconcile(client)
+    [row] = rows(client, "select state,closed,merged from pulls")
+    assert dict(row) == dict(state="open", closed=None, merged=None)
+
+
+def test_rate_limit_on_a_closed_pull_request_saves_the_rest_and_waits(client):
+    send(client)
+    reconcile(client)
+    send(client)
+    send(client)
+    reconcile(client, [dict(PR, number=8, title="Newer")], closed={7: 429})
+    assert [r["title"] for r in rows(client, "select title from pulls where state='open'")] == [
+        "Newer"
+    ]
+    assert [r["status"] for r in rows(client)] == ["done", "done", "pending"]
+    assert not reconcile(client)
+    with client.app.state.engine.begin() as db:
+        db.execute(text("UPDATE deliveries SET status='removed' WHERE status='pending'"))
+        db.execute(text("DELETE FROM deliveries WHERE status='removed'"))
+    login(client)
+    # The sync itself worked.
+    assert client.get(PROJECT).json()["failure"] is None
+    with client.app.state.engine.begin() as db:
+        db.execute(text("UPDATE deliveries SET due=0"))
+    send(client)
+    assert reconcile(client)
+
+
+def test_refused_numbers_do_not_keep_older_ones_waiting(client):
+    from forge_ci.github.sync import unknown
+
+    send(client)
+    reconcile(client)
+    engine = client.app.state.engine
+    with engine.begin() as db:
+        for number in range(100, 140):
+            db.execute(
+                text("""INSERT INTO pulls SELECT project,:n,title,author,'closed',draft,head_sha,
+                base_sha,ref,fork,NULL,NULL FROM pulls WHERE number=7"""),
+                dict(n=number),
+            )
+    asked = [unknown(engine, 11, {139}) for _ in range(60)]
+    assert all(len(set(a)) == 20 and a[:10] == list(range(138, 128, -1)) for a in asked)
+    assert 7 in set().union(*asked)
 
 
 def test_retry_and_removal(client):

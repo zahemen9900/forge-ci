@@ -251,6 +251,26 @@ class Docker:
         require(all(re.fullmatch("[0-9a-f]{64}", item) for item in ids))
         return ids
 
+    def stop_running(self, timeout: int = 15) -> None:
+        """Ask running job containers to exit cleanly before force-removing them.
+
+        GitHub's runner catches SIGTERM and reports termination immediately instead of
+        leaving the job stuck "in progress" on GitHub until the runner heartbeat expires.
+        """
+        if not self.verified:
+            return
+        for ident in self.owned():
+            try:
+                subprocess.run(
+                    self.cli("stop", f"--time={timeout}", ident),
+                    env={},
+                    capture_output=True,
+                    check=False,
+                    timeout=timeout + 15,
+                )
+            except subprocess.SubprocessError:
+                pass
+
     def cleanup(self) -> None:
         self.container = ""
         self.env = []

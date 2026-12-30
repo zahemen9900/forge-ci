@@ -1,7 +1,7 @@
 import { useSearchParams } from "react-router-dom";
 import type { ComponentType, ReactNode } from "react";
 import { useProjects, useSession } from "../api/github";
-import type { Scope } from "../api/ci";
+import { statusName, type Scope } from "../api/ci";
 import { EmptyState } from "./EmptyState";
 import "../styles/ci.css";
 
@@ -83,7 +83,7 @@ function Projects({
 export function Badge({ status }: { status: string }) {
   return (
     <span className="badge" data-status={status}>
-      {status.charAt(0).toUpperCase() + status.slice(1).replaceAll("_", " ")}
+      {statusName(status)}
     </span>
   );
 }

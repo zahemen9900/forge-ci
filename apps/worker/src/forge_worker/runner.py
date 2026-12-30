@@ -45,6 +45,17 @@ class Runner:
     def __init__(self, client: httpx.Client, host: Host):
         self.client = client
         self.host = host
+        self.booted = False
+
+    def boot(self) -> None:
+        """Tell the API this process just started so any orphaned lease closes immediately."""
+        if self.booted:
+            return
+        response = self.client.post(PREFIX + "/runners/boot", json={}, timeout=15)
+        # Older APIs do not have /boot; ignore 404/405 so upgrades stay seamless.
+        if response.status_code not in (404, 405):
+            response.raise_for_status()
+        self.booted = True
 
     def once(self) -> bool:
         reason, free = self.host.ready()
@@ -75,6 +86,7 @@ class Runner:
                 outcome = match[1]
 
         lines = Lines(show)
+        interrupted = False
         lease.thread.start()
         try:
             code = self.host.github(
@@ -92,6 +104,10 @@ class Runner:
             status = "timed_out"
         except Canceled:
             status = "canceled"
+        except (SystemExit, KeyboardInterrupt):
+            interrupted = True
+            status = "infrastructure_error"
+            raise
         except Exception as exc:
             # Docker's own message. The job's configuration is never an argument.
             detail = (getattr(exc, "stderr", None) or b"").decode(errors="replace").strip()
@@ -104,12 +120,21 @@ class Runner:
             sys.stderr.flush()
         finally:
             try:
+                if interrupted:
+                    stop = getattr(self.host, "stop_running", None)
+                    if callable(stop):
+                        stop()
                 self.host.cleanup()
             except Exception:
                 status = "infrastructure_error"
             finally:
                 lease.stop.set()
                 lease.thread.join()
+            if interrupted:
+                try:
+                    lease.post("finish", status=status)
+                except (Lost, httpx.HTTPError):
+                    pass
         try:
             lease.post("finish", status=status)
         except Lost:

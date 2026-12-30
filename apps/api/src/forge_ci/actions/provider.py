@@ -3,21 +3,17 @@
 import re
 import time
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 import httpx
 
 from forge_ci.github.inbox import label, positive, sha
 from forge_ci.github.provider import API, SyncFailure, checked
+from forge_ci.github.provider import when as when
 from forge_ci.github.settings import Project
 
 PERMISSIONS = {"actions": "read", "administration": "write"}
 CACHED = 512
-
-
-def when(value: Any) -> int | None:
-    return int(datetime.fromisoformat(value).timestamp()) if value else None
 
 
 def pushed(data: Any) -> tuple[int, dict[int, int]]:
@@ -134,6 +130,8 @@ class GitHubActions:
         trusted: bool = True,
     ) -> dict[str, Any]:
         run = run or {}
+        # GitHub leaves this empty for forks, and again once the pull request is closed.
+        pulls = [q for q in run.get("pull_requests") or [] if q["base"]["repo"]["id"] == p.id]
         url = str(raw.get("html_url") or "")
         if not url.startswith(f"https://github.com/{p.name}/"):
             url = f"https://github.com/{p.name}/actions"
@@ -146,6 +144,7 @@ class GitHubActions:
             branch=str(raw.get("head_branch") or "")[:255],
             sha=sha(raw["head_sha"]),
             event=str(run.get("event") or "")[:64],
+            pull=positive(pulls[0]["number"]) if pulls else None,
             url=url,
             status=str(raw["status"])[:32],
             conclusion=raw.get("conclusion"),

@@ -344,13 +344,25 @@ def storage(request: Request, project_id: int) -> Row:
         } & ids
         caches = rows(db, "SELECT worker,size FROM cache_usage WHERE project=:p", p=project_id)
         # Runners are deleted after the same time, so this is a sliding window.
+        old = int(time.time()) - KEEP
         network = one(
             db,
             """SELECT sum(received) received,sum(sent) sent,min(started) since FROM runners
             WHERE project=:p AND sent IS NOT NULL AND started>=:old""",
             p=project_id,
-            old=int(time.time()) - KEEP,
+            old=old,
         )
+        traffic = {
+            r.pop("worker"): r
+            for r in rows(
+                db,
+                """SELECT worker,sum(received) received,sum(sent) sent,min(started) since
+                FROM runners WHERE project=:p AND sent IS NOT NULL AND started>=:old
+                GROUP BY worker""",
+                p=project_id,
+                old=old,
+            )
+        }
     return dict(
         logs=used.get("log", 0),
         artifacts=used.get("artifact", 0),
@@ -358,4 +370,11 @@ def storage(request: Request, project_id: int) -> Row:
         cache=sum(c["size"] for c in caches if c["worker"] in measured) if measured else None,
         unmeasured=len(ids - measured),
         network=network if network["since"] is not None else None,
+        workers={
+            w: dict(
+                cache=sum(c["size"] for c in caches if c["worker"] == w) if w in measured else None,
+                network=traffic.get(w),
+            )
+            for w in sorted(ids)
+        },
     )

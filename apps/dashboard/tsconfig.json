@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["node", "vite/client", "@testing-library/jest-dom"]
   },
-  "include": ["src", "*.ts", "e2e"]
+  "include": ["src", "*.ts", "e2e", "demo"]
 }

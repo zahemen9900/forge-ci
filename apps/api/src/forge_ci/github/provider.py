@@ -2,6 +2,8 @@
 
 import logging
 import time
+from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -51,9 +53,13 @@ def checked(response: httpx.Response) -> Any:
     return response.raise_for_status().json()
 
 
+def when(value: Any) -> int | None:
+    return int(datetime.fromisoformat(value).timestamp()) if value else None
+
+
 def pull(raw: dict[str, Any], project: Project) -> dict[str, Any]:
     head, base = raw["head"], raw["base"]
-    if positive(base["repo"]["id"]) != project.id or raw["state"] != "open":
+    if positive(base["repo"]["id"]) != project.id or raw["state"] not in ("open", "closed"):
         raise ValueError
     return dict(
         project=project.id,
@@ -65,10 +71,22 @@ def pull(raw: dict[str, Any], project: Project) -> dict[str, Any]:
         ref=label(head["ref"]),
         draft=bool(raw.get("draft")),
         fork=not head.get("repo") or positive(head["repo"]["id"]) != project.id,
+        state=raw["state"],
+        closed=when(raw.get("closed_at")),
+        merged=when(raw.get("merged_at")),
     )
 
 
-def snapshot(http: httpx.Client, project: Project, auth: str) -> list[dict[str, Any]]:
+def snapshot(
+    http: httpx.Client,
+    project: Project,
+    auth: str,
+    unknown: Callable[[set[int]], list[int]] = lambda seen: [],
+) -> tuple[list[dict[str, Any]], SyncFailure | None]:
+    """Every open pull request, and those `unknown` asks for because they are not open.
+
+    A rate limit met while asking for the latter is returned, so the rest can still be saved.
+    """
     token = checked(
         http.post(
             f"{API}/app/installations/{project.installation}/access_tokens",
@@ -91,5 +109,17 @@ def snapshot(http: httpx.Client, project: Project, auth: str) -> list[dict[str, 
             raise ValueError
         result.extend(pull(item, project) for item in data)
         if "next" not in response.links:
-            return result
-    raise SyncFailure("page_limit")
+            break
+    else:
+        raise SyncFailure("page_limit")
+    for number in unknown({p["number"] for p in result}):
+        try:
+            raw = checked(http.get(f"{url}/pulls/{number}", headers=headers))
+            result.append(pull(raw, project))
+        except (SyncFailure, httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            # Only how it ended is missing. The next sync asks again.
+            if not isinstance(exc, SyncFailure):
+                break
+            if exc.code == "rate_limited":
+                return result, exc
+    return result, None

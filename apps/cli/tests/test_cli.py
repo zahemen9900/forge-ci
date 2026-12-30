@@ -532,3 +532,14 @@ def test_changed_files_are_not_sent_to_the_vps(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "distribution", lambda _: installed(tmp_path, admin=b"edited"))
     with pytest.raises(Failure, match="Reinstall"):
         cli.repack()
+
+
+def test_installer_stops_worker_before_api_and_avoids_unnecessary_docker_restart():
+    script = (cli.REMOTE / "install.sh").read_text()
+    assert "TimeoutStopSec=45" in script
+    stop_sequence = (
+        "systemctl stop forge-ci-worker.service 2>/dev/null || true\n"
+        "  systemctl stop forge-ci-api.service"
+    )
+    assert script.index(stop_sequence) > 0
+    assert "if ! as_runner systemctl --user is-active --quiet docker.service ||" in script

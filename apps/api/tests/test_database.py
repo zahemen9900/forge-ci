@@ -58,15 +58,13 @@ def test_migrations_upgrade_and_downgrade(db, tmp_path):
     command.upgrade(cfg, "head")
     command.upgrade(cfg, "head")
     with engine.connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0007_remote_workers"
-        )
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == ("0008_pull_runs")
     assert check_database_ready(engine) == DatabaseReadiness(True, "ok")
     assert check_database_ready(engine, tmp_path).detail == "migration_history_unavailable"
     versions = tmp_path / "versions"
     versions.mkdir()
-    (versions / "old.py").write_text("revision='0007_remote_workers'\ndown_revision=None")
-    (versions / "new.py").write_text("revision='next'\ndown_revision='0007_remote_workers'")
+    (versions / "old.py").write_text("revision='0008_pull_runs'\ndown_revision=None")
+    (versions / "new.py").write_text("revision='next'\ndown_revision='0008_pull_runs'")
     assert check_database_ready(engine, tmp_path).detail == "migrations_not_applied"
     command.downgrade(cfg, "base")
     with engine.begin() as conn:
@@ -101,3 +99,28 @@ def test_invalid_parent(db):
     path, engine = db
     path.parent.touch()
     assert check_database_ready(engine).detail == "database_unavailable"
+
+
+def test_earlier_jobs_find_their_pull_request(db):
+    path, _ = db
+    cfg = migration_config()
+    command.upgrade(cfg, "0007_remote_workers")
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO projects(id,installation,name) VALUES(1,1,'a/b')")
+        for number, ref in ((1, "one"), (2, "shared"), (3, "shared")):
+            conn.execute("INSERT INTO pulls VALUES(1,?,'','','closed',0,'','',?,0)", (number, ref))
+        for job, branch, event in (
+            (1, "one", "pull_request"),
+            (2, "one", "push"),
+            (3, "shared", "pull_request"),
+        ):
+            conn.execute(
+                "INSERT INTO actions_jobs VALUES(?,1,1,'','',?,'',?,'','',NULL,1,NULL,0,0,0,0)",
+                (job, branch, event),
+            )
+    command.upgrade(cfg, "head")
+    found = conn.execute("SELECT id,pull FROM actions_jobs ORDER BY id").fetchall()
+    # Two used the last branch, so neither is claimed.
+    assert found == [(1, 1), (2, None), (3, None)]
+    conn.close()
+    command.downgrade(cfg, "0007_remote_workers")
