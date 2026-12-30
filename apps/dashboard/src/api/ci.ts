@@ -51,13 +51,16 @@ export type Worker = {
   remote?: boolean;
 };
 
+type Network = { received: number; sent: number; since: number };
 export type Storage = {
   logs: number;
   artifacts: number;
   // Null until a worker has measured. An older API leaves out the last two.
   cache: number | null;
   unmeasured?: number;
-  network?: { received: number; sent: number; since: number } | null;
+  network?: Network | null;
+  /** Each server's own share. An older API only has the totals above. */
+  workers?: Record<string, { cache: number | null; network: Network | null }>;
 };
 
 export type ActionsJob = {
@@ -75,6 +78,10 @@ export type ActionsJob = {
   created: number;
   started: number | null;
   completed: number | null;
+  /** An older API leaves these out. */
+  pull?: number | null;
+  /** The server it ran on. */
+  worker?: string | null;
 };
 export type ActionsView = {
   enabled: boolean;
@@ -105,6 +112,8 @@ export function jobStatus(
   return results[job.conclusion ?? ""] ?? job.conclusion ?? "canceled";
 }
 
+export const statusName = (status: string) =>
+  status.charAt(0).toUpperCase() + status.slice(1).replaceAll("_", " ");
 export const terminal = (status: string) =>
   [
     "succeeded",

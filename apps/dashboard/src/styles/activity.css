@@ -113,15 +113,12 @@
   --state: var(--green);
 }
 [data-state="running"] {
-  --state: var(--blue);
+  --state: var(--amber);
 }
 [data-state="failed"],
-[data-state="timed_out"] {
-  --state: var(--red);
-}
-[data-state="queued"],
+[data-state="timed_out"],
 [data-state="blocked"] {
-  --state: var(--amber);
+  --state: var(--red);
 }
 .dot {
   width: 18px;
@@ -133,11 +130,21 @@
   background: var(--state);
   flex-shrink: 0;
 }
-.dot:is([data-state="running"], [data-state="queued"], [data-state="blocked"]) {
+.dot:is(
+  [data-state="running"],
+  [data-state="queued"],
+  [data-state="blocked"],
+  [data-state="waiting"]
+) {
   color: var(--state);
   background: transparent;
 }
-.dot:is([data-state="running"], [data-state="queued"], [data-state="blocked"])
+.dot:is(
+    [data-state="running"],
+    [data-state="queued"],
+    [data-state="blocked"],
+    [data-state="waiting"]
+  )
   svg {
   width: 18px;
   height: 18px;
@@ -207,8 +214,8 @@
 [data-state="running"] .column {
   background: repeating-linear-gradient(
     -45deg,
-    color-mix(in srgb, var(--blue) 48%, transparent) 0 4px,
-    color-mix(in srgb, var(--blue) 25%, transparent) 4px 8px
+    color-mix(in srgb, var(--amber) 48%, transparent) 0 4px,
+    color-mix(in srgb, var(--amber) 25%, transparent) 4px 8px
   );
 }
 .plot button:hover .column,
@@ -251,7 +258,7 @@
   gap: 0;
   color: var(--sub);
 }
-.job-tools svg {
+.job-tools label svg {
   position: absolute;
   left: 11px;
 }
@@ -259,14 +266,19 @@
   padding-left: 34px;
   width: 200px;
 }
-.ci .job-tools select,
-.ci .job-tools input {
+.ci .job-tools input,
+.ci .status-select {
   font-size: 13px;
   height: 38px;
   text-transform: none;
 }
-.ci .job-tools select {
-  text-transform: capitalize;
+.ci .status-select {
+  width: 158px;
+  background: var(--surface);
+}
+.select-menu .dot,
+.status-select .dot {
+  transform: scale(0.89);
 }
 .job-board {
   overflow: hidden;
@@ -338,35 +350,12 @@
   background: color-mix(in srgb, var(--red) 9%, transparent);
 }
 .badge[data-status="running"] {
-  color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 9%, transparent);
-}
-.badge[data-status="queued"] {
   color: var(--amber);
   background: color-mix(in srgb, var(--amber) 10%, transparent);
 }
-.split {
-  display: grid;
-  grid-template-columns: minmax(330px, 41%) minmax(0, 1fr);
-}
-.split .job-list {
-  max-height: 68vh;
-  overflow: auto;
-  border-right: 1px solid var(--edge);
-}
-.split .job-line {
-  padding: 0;
-}
-.ci .split button[aria-pressed] {
-  grid-template-columns: 20px 1fr auto;
-  background: none;
-}
-.ci .split button[aria-pressed="true"] {
-  background: var(--tint);
-  box-shadow: inset 3px 0 var(--orange);
-}
-.split .job-line code {
-  display: none;
+.badge[data-status="queued"] {
+  color: var(--sub);
+  background: var(--rail);
 }
 .inspector {
   padding: 30px;
@@ -425,13 +414,6 @@
   font-size: 12px;
   text-align: right;
 }
-.ci .log-link {
-  background: var(--rail);
-  padding: 15px;
-  border-radius: 10px;
-  justify-content: space-between;
-  margin-top: 20px;
-}
 dialog {
   width: min(540px, 93vw);
   max-height: 90dvh;
@@ -462,16 +444,7 @@ body:has(dialog[open]) {
   }
 }
 @media (max-width: 750px) {
-  .split {
-    display: block;
-  }
-  .split .job-list {
-    border-right: none;
-    border-bottom: 1px solid var(--edge);
-    max-height: 248px;
-  }
-  .ci .job-line button,
-  .ci .split button[aria-pressed] {
+  .ci .job-line button {
     grid-template-columns: 18px minmax(0, 1fr) auto;
     gap: 9px;
     padding: 13px 10px;
@@ -742,24 +715,8 @@ body:has(dialog[open]) {
   overflow-wrap: anywhere;
   tab-size: 2;
 }
-.split {
-  align-items: start;
-}
-.split .job-list {
-  position: sticky;
-  top: 10px;
-}
-.job-board.split {
-  overflow: clip;
-}
 @media (max-width: 750px) {
-  .split .job-list {
-    position: static;
-  }
   .step-list .step-toggle > code {
     display: none;
   }
-}
-.ci .log-link + .log-link {
-  margin-top: 8px;
 }

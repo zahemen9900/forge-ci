@@ -31,6 +31,7 @@ class FakeGitHub:
         self.owner = 77
         self.requests = []
         self.pushed = {}
+        self.pulls = []
 
     def add(self, number, labels=("self-hosted", "forge"), status="queued", **changes):
         self.jobs[number] = (
@@ -85,7 +86,9 @@ class FakeGitHub:
         if path == "/actions/runs":
             jobs = [j for j in self.jobs.values() if j["status"] == req.url.params["status"]]
             head = {"id": 99 if self.fork else 11}
-            runs = [dict(id=100, event="push", head_repository=head)] if jobs else []
+            pulls = [dict(number=n, base={"repo": {"id": r}}) for n, r in self.pulls]
+            run = dict(id=100, event="push", head_repository=head, pull_requests=pulls)
+            runs = [run] if jobs else []
             return httpx.Response(200, json={"workflow_runs": runs})
         if path == "/actions/runs/100/jobs":
             return httpx.Response(200, json={"jobs": list(self.jobs.values())})
@@ -205,7 +208,15 @@ def test_newest_pushes_are_read_first_after_a_restart(forge, many):
 def test_repositories_that_used_forge_do_not_wait_for_the_rest(forge, many):
     engine, cfg = forge.app.state.engine, forge.app.state.settings.actions
     job = dict(id=1, project=11, run_id=1, workflow="Tests", name="Job", branch="main", sha=SHA)
-    job |= dict(event="push", url="", conclusion=None, labels=["forge"], trusted=True, runner=None)
+    job |= dict(
+        event="push",
+        url="",
+        conclusion=None,
+        labels=["forge"],
+        trusted=True,
+        runner=None,
+        pull=None,
+    )
     job |= dict(created=1, started=None, completed=None)
     for status in ("queued", "completed"):
         with state.transaction(engine) as db:
@@ -658,7 +669,14 @@ def test_storage_shows_what_workers_measured(forge):
     login(forge)
     grant(forge)
     # A worker that has not measured, or an older one that cannot, is not the same as zero.
-    assert storage(forge) == dict(logs=0, artifacts=0, cache=None, unmeasured=1, network=None)
+    assert storage(forge) == dict(
+        logs=0,
+        artifacts=0,
+        cache=None,
+        unmeasured=1,
+        network=None,
+        workers={"vps": dict(cache=None, network=None)},
+    )
     # Project 99 is not configured.
     caches = [dict(project=11, size=5 << 30), dict(project=99, size=7)]
     assert post(forge, "/usage", dict(caches=caches)).json() == {"ok": True}
@@ -695,6 +713,8 @@ def test_storage_adds_up_every_configured_worker(forge):
     assert (storage(forge)["cache"], storage(forge)["unmeasured"]) == (100, 1)
     post(forge, "/usage", dict(caches=[dict(project=11, size=20)]), token2)
     assert (storage(forge)["cache"], storage(forge)["unmeasured"]) == (120, 0)
+    each = {w: v["cache"] for w, v in storage(forge)["workers"].items()}
+    assert sorted(each.values()) == [20, 100]
     # A removed worker no longer counts.
     forge.app.state.settings.actions = actions
     assert storage(forge)["cache"] == 100
@@ -774,3 +794,89 @@ def test_worker_boot_clears_orphaned_runner_and_wakes_poller(forge):
     poll(forge)
     second = grant(forge)
     assert second is not None and second["id"] != first["id"]
+
+
+def test_a_job_keeps_its_pull_request_and_server(forge):
+    login(forge)
+    fake = forge.fake
+    # The second repository only shares the same commits.
+    fake.pulls = [(3, 99), (7, 11)]
+    fake.add(1)
+    poll(forge)
+    rid = grant(forge)["id"]
+    # GitHub drops the number once the pull request is closed.
+    fake.pulls = []
+    fake.add(1, status="in_progress", runner_name="forge-" + rid)
+    poll(forge)
+    done = dict(status="completed", completed_at="2026-12-27T00:01:00Z")
+    fake.add(1, **done, conclusion="failure", runner_name="forge-" + rid)
+    poll(forge)
+    [job] = forge.get(PROJECT + "/actions").json()["jobs"]
+    assert (job["pull"], job["worker"]) == (7, "vps")
+    [pull] = forge.get(PROJECT + "/pulls").json()
+    [run] = pull["runs"]
+    assert (run["id"], run["workflow"]) == (100, "Tests")
+    assert run["states"] == [dict(status="completed", conclusion="failure", runnable=True)]
+    assert run["completed"] - run["created"] == 59
+
+
+def test_pull_requests_list_the_closed_ones_that_ran_here(forge):
+    login(forge)
+    with forge.app.state.engine.begin() as db:
+        for number, ended in ((8, "closed"), (9, "closed"), (10, "open")):
+            db.execute(
+                text("""INSERT INTO pulls VALUES(11,:n,'Title','alice',:state,0,:sha,:sha,
+                'topic',0,NULL,NULL)"""),
+                dict(n=number, state=ended, sha=SHA),
+            )
+        # A rerun replaced job 1 of run 500. Run 501 still has an open job.
+        for job, run, name, conclusion, created, completed in (
+            (1, 500, "Test", "failure", 100, 110),
+            (2, 500, "Lint", "success", 100, 105),
+            (3, 500, "Test", "success", 200, 230),
+            (4, 501, "Test", "success", 300, 310),
+            (5, 501, "Lint", None, 300, None),
+        ):
+            db.execute(
+                text("""INSERT INTO actions_jobs VALUES(:id,11,:run,'CI',:name,'topic',:sha,
+                'pull_request','','x',:c,1,NULL,:created,:created,:completed,0,8)"""),
+                dict(id=job, run=run, name=name, c=conclusion, created=created, sha=SHA)
+                | dict(completed=completed),
+            )
+
+    def numbers(query=""):
+        return [p["number"] for p in forge.get(PROJECT + "/pulls" + query).json()]
+
+    # Closed ones are new, so earlier clients keep getting only the open ones.
+    assert numbers() == numbers("?state=open") == [10, 7]
+    assert numbers("?state=closed") == [8]
+    assert numbers("?state=all") == [10, 8, 7]
+    assert numbers("?state=all&limit=1&offset=1") == [8]
+    assert forge.get(PROJECT + "/pulls?state=merged").status_code == 422
+    [pull] = forge.get(PROJECT + "/pulls?state=closed").json()
+    newer, older = pull["runs"]
+    assert (newer["id"], newer["completed"], len(newer["states"])) == (501, None, 2)
+    assert (older["id"], older["created"], older["completed"]) == (500, 100, 230)
+    assert [s["conclusion"] for s in older["states"]] == ["success"]
+    # One run can be opened after it left the list of newest jobs.
+    jobs = forge.get(PROJECT + "/actions?run=501").json()["jobs"]
+    assert {j["id"] for j in jobs} == {4, 5}
+    assert forge.get(PROJECT + "/actions?run=0").status_code == 404
+
+
+def test_runs_are_never_listed_in_part(forge):
+    login(forge)
+    with forge.app.state.engine.begin() as db:
+        # Run 600 has more jobs than the limit, and its oldest one failed.
+        for job in range(1, 131):
+            run = 500 if job <= 5 else 600
+            db.execute(
+                text("""INSERT INTO actions_jobs VALUES(:id,11,:run,'CI',:name,'topic',:sha,
+                'push','','completed',:c,1,NULL,:id,:id,:id,0,NULL)"""),
+                dict(id=job, run=run, name=f"Job {job}", sha=SHA)
+                | dict(c="failure" if job == 6 else "success"),
+            )
+    for query in ("", "?run=600"):
+        jobs = forge.get(PROJECT + "/actions" + query).json()["jobs"]
+        assert [j["id"] for j in jobs] == list(range(130, 5, -1))
+        assert jobs[-1]["conclusion"] == "failure"

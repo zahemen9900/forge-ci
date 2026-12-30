@@ -1,7 +1,9 @@
+import json
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from forge_contracts.github import ProjectInfo, PullInfo, Receipt, Role
+from forge_contracts.github import ProjectInfo, PullInfo, PullRun, Receipt, Role, RunState
 from sqlalchemy import Connection, text
 
 from .auth import access, actor, audit, config
@@ -9,6 +11,8 @@ from .inbox import digest, enqueue
 from .settings import Project
 
 router = APIRouter(prefix="/api/v1/projects")
+# Runs listed with each pull request.
+RUNS = 12
 
 
 def with_runs(db: Connection) -> set[int]:
@@ -48,7 +52,8 @@ def info(db: Connection, p: Project, role: Role, used: set[int]) -> ProjectInfo:
         has_runs=p.id in used,
         synced=row["synced"] if row else None,
         sync_status=latest["status"] if latest else None,
-        failure=latest["failure"] if latest else None,
+        # A finished sync keeps a rate limit only to delay the next one.
+        failure=latest["failure"] if latest and latest["status"] != "done" else None,
     )
 
 
@@ -81,8 +86,49 @@ def refresh(request: Request, project_id: int) -> Receipt:
         return result
 
 
+def runs_of(db: Connection, project: int, numbers: list[int]) -> dict[int, list[PullRun]]:
+    """The newest runs of each pull request, newest first."""
+    found: dict[int, dict[int, PullRun]] = {}
+    for job in db.execute(
+        # A rerun replaces the job it repeats.
+        text("""SELECT * FROM actions_jobs j WHERE project=:p
+        AND pull IN (SELECT value FROM json_each(:numbers)) AND NOT EXISTS
+        (SELECT 1 FROM actions_jobs n WHERE n.project=:p AND n.pull=j.pull AND n.run_id=j.run_id
+        AND n.name=j.name AND n.created>j.completed) ORDER BY run_id DESC,id"""),
+        dict(p=project, numbers=json.dumps(numbers)),
+    ).mappings():
+        runs = found.setdefault(job["pull"], {})
+        if job["run_id"] not in runs and len(runs) == RUNS:
+            continue
+        run = runs.setdefault(
+            job["run_id"],
+            PullRun(
+                id=job["run_id"],
+                workflow=job["workflow"],
+                sha=job["sha"],
+                created=job["created"],
+                completed=0,
+                states=[],
+            ),
+        )
+        run.created = min(run.created, job["created"])
+        # Null once any job is still open.
+        if run.completed is not None:
+            ended = job["completed"]
+            run.completed = None if ended is None else max(run.completed, ended)
+        state = RunState(**{k: job[k] for k in ("status", "conclusion", "runnable")})
+        if state not in run.states:
+            run.states.append(state)
+    return {number: list(runs.values()) for number, runs in found.items()}
+
+
 def read(
-    request: Request, project_id: int, number: int | None, limit: int, offset: int
+    request: Request,
+    project_id: int,
+    number: int | None,
+    limit: int,
+    offset: int,
+    state: str = "open",
 ) -> list[PullInfo]:
     with request.app.state.engine.connect() as db:
         db.exec_driver_sql("BEGIN")
@@ -94,6 +140,7 @@ def read(
             number=number,
             limit=limit,
             offset=offset,
+            state=state,
         )
         if not db.scalar(
             text("""SELECT active FROM projects WHERE id=:pid
@@ -101,12 +148,20 @@ def read(
             params,
         ):
             raise HTTPException(404)
-        rows = db.execute(
-            text("""SELECT * FROM pulls WHERE project=:pid
-            AND ((:number IS NULL AND state='open') OR number=:number)
+        # Of the closed ones, list only those that ran here.
+        rows = (
+            db.execute(
+                text("""SELECT * FROM pulls WHERE project=:pid AND (number=:number
+            OR (:number IS NULL AND state='open' AND :state IN ('open','all'))
+            OR (:number IS NULL AND state='closed' AND :state IN ('closed','all')
+                AND number IN (SELECT pull FROM actions_jobs WHERE project=:pid)))
             ORDER BY number DESC LIMIT :limit OFFSET :offset"""),
-            params,
-        ).mappings()
+                params,
+            )
+            .mappings()
+            .all()
+        )
+        runs = runs_of(db, p.id, [row["number"] for row in rows])
         result = []
         for row in rows:
             lanes = db.scalars(
@@ -115,7 +170,9 @@ def read(
                 AND installation=:installation AND repo=:name ORDER BY lane"""),
                 dict(params, number=row["number"], sha=row["head_sha"]),
             ).all()
-            result.append(PullInfo(**row, simulated_lanes=list(lanes)))
+            result.append(
+                PullInfo(**row, simulated_lanes=list(lanes), runs=runs.get(row["number"], []))
+            )
         return result
 
 
@@ -125,8 +182,9 @@ def pulls(
     project_id: int,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0, le=2**31),
+    state: Literal["open", "closed", "all"] = "open",
 ) -> list[PullInfo]:
-    return read(request, project_id, None, limit, offset)
+    return read(request, project_id, None, limit, offset, state)
 
 
 @router.get("/{project_id}/pulls/{number}")

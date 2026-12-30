@@ -130,7 +130,7 @@ test("private projects, role changes, exact identity and logout", async ({
   await page.reload();
   await expect(page.getByText("Improve retrieval tests")).toBeVisible();
   await expect(page.getByText("Simulated · SDK")).toBeVisible();
-  await page.locator("summary").first().click();
+  await page.getByRole("button", { name: "Improve retrieval tests" }).click();
   await expect(page.getByText("a".repeat(40), { exact: true })).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath("pulls.png"),
@@ -303,7 +303,7 @@ test("Summit chart inspects timed jobs, preserves repository and respects saved 
   await expect(modal).toHaveCount(0);
   await expect(bar).toBeFocused();
   await page.getByRole("button", { name: /^failed 1$/i }).click();
-  await expect(page.getByLabel("Job status")).toHaveValue("failed");
+  await expect(page.getByLabel("Job status")).toHaveText("Failed");
   await page.getByLabel("Search jobs").fill("no such job");
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(page.getByLabel("Search jobs")).toHaveValue("");
@@ -334,4 +334,139 @@ test("Summit chart inspects timed jobs, preserves repository and respects saved 
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
   }
+});
+
+test("closed pull requests stay listed, and their older runs open", async ({
+  page,
+}) => {
+  const now = Math.floor(Date.now() / 1000);
+  const base = { author: "ama", base_sha: "b".repeat(40), fork: false };
+  const pull = { ...base, draft: false, simulated_lanes: [] };
+  const done = { status: "completed", conclusion: "success", runnable: true };
+  const run = {
+    id: 900,
+    workflow: "CI",
+    sha: "a".repeat(40),
+    created: now - 90000,
+    completed: now - 89900,
+    states: [done],
+  };
+  const list = [
+    { ...pull, number: 9, title: "Still open", ref: "nine", state: "open" },
+    {
+      ...pull,
+      number: 8,
+      title: "Merged work",
+      ref: "eight",
+      head_sha: run.sha,
+      state: "closed",
+      closed: now - 80000,
+      merged: now - 80000,
+      runs: [
+        run,
+        { ...run, id: 899, states: [{ ...done, conclusion: "failure" }] },
+      ],
+    },
+  ];
+  await page.route("**/health/ready", (route) =>
+    route.fulfill({ json: { status: "ok", checks: [] } }),
+  );
+  await page.route("**/api/v1/**", (route) => {
+    const url = new URL(route.request().url());
+    const json = (value: unknown) => route.fulfill({ json: value });
+    switch (url.pathname.slice("/api/v1/".length)) {
+      case "session":
+        return json({ configured: true, login: "x", cache_id: "x", csrf: "x" });
+      case "projects":
+        return json([
+          { id: 5, name: "a/b", active: true, has_runs: true, role: "viewer" },
+        ]);
+      case "projects/5/pulls/4":
+        return route.fulfill({ status: 404 });
+      case "projects/5/pulls/3":
+        return json({ ...list[1], number: 3, title: "On a later page" });
+      case "projects/5/pulls": {
+        const state = url.searchParams.get("state");
+        return json(list.filter((p) => state === "all" || p.state === state));
+      }
+      case "projects/5/actions":
+        if (url.searchParams.get("run") === "901")
+          return route.fulfill({ status: 503 });
+        return json({
+          enabled: true,
+          runs_on: ["self-hosted", "forge"],
+          failure: null,
+          // Only asking for the run finds it.
+          jobs:
+            url.searchParams.get("run") === "900"
+              ? [
+                  {
+                    ...done,
+                    id: 1,
+                    run_id: 900,
+                    workflow: "CI",
+                    name: "Test",
+                    branch: "eight",
+                    sha: run.sha,
+                    url: "https://github.com/a/b/actions/runs/900/job/1",
+                    created: run.created,
+                    started: run.created,
+                    completed: run.completed,
+                    pull: 8,
+                    worker: "vps-2",
+                  },
+                ]
+              : [],
+        });
+      default:
+        return json([]);
+    }
+  });
+  await page.goto("/pulls");
+  await expect(page.getByText("Still open")).toBeVisible();
+  await page.getByRole("button", { name: "Closed", exact: true }).click();
+  await expect(page.getByText("Still open")).toHaveCount(0);
+  const strip = page.getByRole("group", { name: "Runs of #8" });
+  await expect(strip.getByRole("button")).toHaveCount(2);
+  await strip.getByRole("button").last().hover();
+  await expect(page.getByRole("tooltip")).toContainText("Succeeded1m 40s");
+  await page.getByRole("button", { name: "Merged work" }).click();
+  await page.getByRole("listitem").first().getByRole("link").click();
+  await expect(page).toHaveURL(/runs\?project=5&actions=900/);
+  await expect(page.getByRole("heading", { name: "CI #900" })).toBeVisible();
+  await page.getByRole("button", { name: /^Test/ }).click();
+  await expect(page.getByLabel("Job details")).toContainText("vps-2");
+  // Back finds the same filter and row.
+  await page.getByRole("link", { name: "#8" }).click();
+  await expect(
+    page.getByRole("button", { name: "Merged work", expanded: true }),
+  ).toBeVisible();
+  // Nothing in a run's row is cut off beside the sidebar or on a phone.
+  for (const width of [1100, 820, 701, 675, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const row = page.getByRole("listitem").first().getByRole("link");
+    expect(
+      await row.evaluate((el) => {
+        const end = el.getBoundingClientRect().right;
+        return (
+          el.scrollWidth <= el.clientWidth &&
+          el.querySelector("strong")!.clientWidth > 15 &&
+          [...el.children].every((c) => c.getBoundingClientRect().right <= end)
+        );
+      }),
+      `row at ${width}px`,
+    ).toBe(true);
+  }
+  // A link can name one that the current page of the list does not have.
+  await page.goto("/pulls?project=5&pull=3");
+  await expect(
+    page.getByRole("button", { name: "On a later page", expanded: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Still open")).toBeVisible();
+  // A failed request is not mistaken for something that is gone.
+  await page.goto("/pulls?project=5&pull=4");
+  await expect(page.getByRole("alert")).toContainText("#4 could not be loaded");
+  await expect(page.getByText("Still open")).toBeVisible();
+  await page.goto("/runs?project=5&actions=901");
+  await expect(page.getByRole("alert")).toContainText("Unable to load");
 });

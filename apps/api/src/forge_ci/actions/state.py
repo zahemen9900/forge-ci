@@ -51,9 +51,9 @@ def runnable(job: dict[str, Any], cfg: Actions) -> bool:
 def save(db: Connection, cfg: Actions, job: dict[str, Any], now: int) -> None:
     db.execute(
         text("""INSERT INTO actions_jobs VALUES(:id,:project,:run_id,:workflow,:name,:branch,:sha,
-        :event,:url,:status,:conclusion,:runnable,:runner,:created,:started,:completed,:seen)
+        :event,:url,:status,:conclusion,:runnable,:runner,:created,:started,:completed,:seen,:pull)
         ON CONFLICT(id) DO UPDATE SET status=:status,conclusion=:conclusion,runner=:runner,
-        started=:started,completed=:completed,seen=:seen"""),
+        started=:started,completed=:completed,seen=:seen,pull=coalesce(:pull,pull)"""),
         {k: v for k, v in job.items() if k not in ("labels", "trusted")}
         | dict(runnable=runnable(job, cfg), seen=now),
     )

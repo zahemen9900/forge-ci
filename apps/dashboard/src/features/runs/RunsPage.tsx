@@ -17,7 +17,7 @@ import {
   type ActionsView,
 } from "../../api/ci";
 import type { Pull } from "../../api/github";
-import { ActionsJobs } from "./ActionsJobs";
+import { ActionsRuns, type Place } from "./RunViews";
 import { Logs } from "./Logs";
 
 const empty = (
@@ -43,38 +43,40 @@ function History(scope: Scope) {
   const selected = requested
     ? runs?.find((r) => r.id === requested)
     : runs?.[0];
-  const job = params.get("job");
+  const place: Place = {
+    workflow: params.get("workflow"),
+    run: Number(params.get("actions")) || null,
+    job: Number(params.get("job")) || null,
+  };
   // Keep polling from changing the run under an approval or cancellation.
   useEffect(() => {
     if (!requested && selected)
       setParams(
-        {
-          project: String(scope.project.id),
-          run: selected.id,
-          ...(job ? { job } : {}),
+        (old) => {
+          const next = new URLSearchParams(old);
+          next.set("project", String(scope.project.id));
+          next.set("run", selected.id);
+          return next;
         },
         { replace: true },
       );
-  }, [requested, selected, job, scope.project.id, setParams]);
+  }, [requested, selected, scope.project.id, setParams]);
   function select(run: Run) {
-    setParams({
-      project: String(scope.project.id),
-      run: run.id,
-      ...(job ? { job } : {}),
-    });
+    setParams({ project: String(scope.project.id), run: run.id });
   }
-  const pick = {
-    id: Number(job) || null,
-    set: (id: number | null) =>
-      setParams(
-        {
-          project: String(scope.project.id),
-          ...(requested ? { run: requested } : {}),
-          ...(id ? { job: String(id) } : {}),
-        },
-        { replace: true },
-      ),
-  };
+  function go(next: Partial<Place>, replace = false) {
+    const to = { ...place, ...next };
+    setParams(
+      {
+        project: String(scope.project.id),
+        ...(requested ? { run: requested } : {}),
+        ...(to.workflow ? { workflow: to.workflow } : {}),
+        ...(to.run ? { actions: String(to.run) } : {}),
+        ...(to.job ? { job: String(to.job) } : {}),
+      },
+      { replace },
+    );
+  }
   const canWrite =
     scope.project.role === "administrator" ||
     scope.project.role === "maintainer";
@@ -83,17 +85,19 @@ function History(scope: Scope) {
   if (history.isError)
     return <p role="alert">Unable to load runs. Check repository access.</p>;
   const enabled = actions.data?.enabled ? actions.data : undefined;
-  // Native pipelines are optional. Hide them until someone uses one.
-  if (enabled && !runs?.length && !requested)
-    return <ActionsJobs scope={scope} data={enabled} split pick={pick} />;
+  const github = enabled && (
+    <ActionsRuns scope={scope} data={enabled} place={place} go={go} />
+  );
+  // Native pipelines are optional. Hide them until someone uses one, and while
+  // a GitHub run has the whole page.
+  if (github && ((!runs?.length && !requested) || place.run || place.job))
+    return github;
   return (
     <>
       {actions.isError ? (
         <p role="alert">Unable to load GitHub Actions jobs.</p>
       ) : (
-        enabled && (
-          <ActionsJobs scope={scope} data={enabled} split pick={pick} />
-        )
+        github
       )}
       {canWrite && (
         <div className="new-run">
