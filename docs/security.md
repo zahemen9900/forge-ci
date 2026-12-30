@@ -53,6 +53,8 @@ An extra worker runs jobs from every enabled repository, so use only a VPS that 
 - Jobs can use the public internet, so a job can send out anything it can read, including the secrets its workflow receives.
 - GitHub requires the Administration permission to add a repository runner. Protect root access to the VPS accordingly.
 - The runner image is rebuilt weekly from GitHub's published `latest` tag, because GitHub rejects old runners. It is not pinned to a digest.
+- [Snapshots](architecture.md#snapshots) hold copies of the GitHub App's key and other credentials. Only root can read them. `forge uninstall` keeps them with the rest of your data, and `--purge` deletes them.
+- `forge update --undo` also brings back accounts and extra workers that you removed after the snapshot. Remove them again if you use it.
 - The API stores session and credential values only as digests. Validation errors and logs use fixed messages without request contents.
 
 ## Remove access

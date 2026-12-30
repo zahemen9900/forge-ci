@@ -38,6 +38,20 @@ GitHub keeps the logs and artifacts of Actions jobs. What a repository stores on
 
 For network use, the worker reads the counters of the job container's own network interface until the container stops. They include everything the job sends and receives, such as checkouts, packages and log uploads. They leave out image downloads, the worker's own requests and up to the last fifth of a second. SQLite keeps the sizes per worker and the network use per runner, for 30 days.
 
+## Snapshots
+
+An older version cannot start on a database that a newer version has changed. So the installer saves the old state before its first change, on the main VPS only:
+
+- the database, through SQLite's own backup, so the API keeps running
+- `/etc/forge-ci`, with the GitHub App's key and the connections to extra workers
+- the installed program and its service files, so going back downloads nothing
+
+It is about 75 MB plus the database, in `/var/lib/forge-ci-snapshots/VERSION`. The last three versions are kept. If there is no room or the database is damaged, the update stops before it changes anything. After a failed update, trying again keeps the snapshot from before the first try. Changing the limits with `forge setup` saves one too.
+
+`forge update --undo` stops the services, puts everything from the snapshot back and starts the older version. If it is interrupted, the same command continues. After a successful update it returns to the version before that. It does not change the runner disk, the caches, the version on your computer or the extra workers. It refuses while an extra worker runs a newer version than the main VPS would, because the older API may not understand it.
+
+Runs, accounts and workers from after the snapshot are gone from the dashboard. The API reads open jobs from GitHub again. The data from just before the undo is kept in `/var/lib/forge-ci-snapshots/undone`, until the next undo.
+
 ## GitHub
 
 The App's private key stays with the API account. An app that any account can install carries a list of approved accounts, and the API refuses to load a repository outside it. Tokens are short-lived. A token that can read jobs or add a runner is limited to one repository. The listing token covers the installation but can read metadata only. Pull requests are read by polling. Signed webhooks are supported but optional. See the [GitHub guide](github-app.md).
