@@ -46,15 +46,15 @@ const plans: Record<string, Plan[]> = {
       skipped: true,
     },
     {
-      name: "Build image",
+      name: "Build app",
       seconds: 34,
       needs: ["Lint", "Unit tests", "Browser tests"],
-      steps: ["Set up Buildx", "Build and push"],
+      steps: ["Install dependencies", "Build for production"],
     },
     {
       name: "Deploy preview",
       seconds: 17,
-      needs: ["Build image"],
+      needs: ["Build app"],
       steps: ["Upload release", "Check health"],
     },
   ],
