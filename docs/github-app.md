@@ -6,7 +6,7 @@
 |---|---|
 | Actions: read | Read jobs, steps and log output |
 | Administration: write | GitHub requires this to add a repository runner |
-| Pull requests: read | Show open pull requests |
+| Pull requests: read | Show open pull requests, and closed ones that ran here |
 | Metadata: read | Required by GitHub |
 
 Each token that can read jobs or add a runner covers one repository. To notice pushes quickly, Forge CI also uses a token that covers every repository you selected in an account but can read only metadata, such as names and dates. The dashboard's pull request reads ask for pull request access only. Webhooks are off because the VPS polls. The automated tests use a simulated GitHub.
