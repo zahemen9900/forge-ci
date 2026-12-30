@@ -2,12 +2,25 @@ import json
 from typing import Literal
 from uuid import uuid4
 
+import httpx
+import jwt
 from fastapi import APIRouter, HTTPException, Query, Request
-from forge_contracts.github import ProjectInfo, PullInfo, PullRun, Receipt, Role, RunState
+from forge_contracts.github import (
+    ProjectInfo,
+    PullDetail,
+    PullInfo,
+    PullJob,
+    PullRun,
+    Receipt,
+    Role,
+    RunState,
+)
 from sqlalchemy import Connection, text
 
 from .auth import access, actor, audit, config
 from .inbox import digest, enqueue
+from .provider import SyncFailure
+from .pulls import GitHubPulls
 from .settings import Project
 
 router = APIRouter(prefix="/api/v1/projects")
@@ -195,3 +208,103 @@ def pull(request: Request, project_id: int, number: int) -> PullInfo:
     if not result:
         raise HTTPException(404)
     return result[0]
+
+
+def jobs_of(db: Connection, project: int, number: int) -> list[PullJob]:
+    """Recent Actions jobs recorded for a pull request, newest run first."""
+    found = (
+        db.execute(
+            text("""SELECT j.id,j.run_id,j.workflow,j.name,j.status,j.conclusion,j.runnable,
+            j.sha,j.created,j.started,j.completed,j.url,runners.worker FROM actions_jobs j
+            LEFT JOIN runners ON runners.id=substr(j.runner,7) AND j.runner LIKE 'forge-%'
+            WHERE j.project=:p AND j.pull=:number
+            ORDER BY j.run_id DESC, j.created DESC, j.id DESC LIMIT 200"""),
+            dict(p=project, number=number),
+        )
+        .mappings()
+        .all()
+    )
+    return [PullJob(**dict(row, runnable=bool(row["runnable"]))) for row in found]
+
+
+@router.get("/{project_id}/pulls/{number}/detail")
+def pull_detail(request: Request, project_id: int, number: int) -> PullDetail:
+    if not 0 < number < 2**63:
+        raise HTTPException(404)
+    with request.app.state.engine.connect() as db:
+        db.exec_driver_sql("BEGIN")
+        _, p = access(request, db, project_id)
+        params = dict(pid=p.id, installation=p.installation, name=p.name, number=number)
+        if not db.scalar(
+            text("""SELECT active FROM projects WHERE id=:pid
+            AND name=:name AND installation=:installation"""),
+            params,
+        ):
+            raise HTTPException(404)
+        local_row = (
+            db.execute(
+                text("SELECT * FROM pulls WHERE project=:pid AND number=:number"),
+                params,
+            )
+            .mappings()
+            .first()
+        )
+        local_runs = runs_of(db, p.id, [number]).get(number, [])
+        local_jobs = jobs_of(db, p.id, number)
+        local_lanes: list[str] = []
+        if local_row:
+            local_lanes = list(
+                db.scalars(
+                    text("""SELECT DISTINCT lane FROM previews JOIN deliveries
+                    ON delivery_seq=seq WHERE project=:pid AND number=:number AND head_sha=:sha
+                    AND installation=:installation AND repo=:name ORDER BY lane"""),
+                    dict(params, sha=local_row["head_sha"]),
+                ).all()
+            )
+
+    pulls_api: GitHubPulls | None = getattr(request.app.state, "pulls_api", None)
+    error_code: str | None = None
+    if pulls_api is not None:
+        try:
+            live = pulls_api.detail(p, number)
+            return PullDetail(
+                **live,
+                simulated_lanes=local_lanes,
+                runs=local_runs,
+                jobs=local_jobs,
+            )
+        except SyncFailure as exc:
+            error_code = exc.code
+            if not local_row:
+                if exc.code in ("not_found", "access_denied"):
+                    raise HTTPException(404) from None
+                raise HTTPException(502) from None
+        except (httpx.HTTPError, jwt.PyJWTError, OSError, ValueError, TypeError, KeyError):
+            error_code = "provider_error"
+            if not local_row:
+                raise HTTPException(502) from None
+    else:
+        error_code = "unavailable"
+
+    if not local_row:
+        raise HTTPException(404)
+
+    return PullDetail(
+        number=local_row["number"],
+        title=local_row["title"],
+        author=local_row["author"],
+        state=local_row["state"],
+        draft=bool(local_row["draft"]),
+        head_sha=local_row["head_sha"],
+        base_sha=local_row["base_sha"],
+        ref=local_row["ref"],
+        fork=bool(local_row["fork"]),
+        closed=local_row["closed"],
+        merged=local_row["merged"],
+        url=f"https://github.com/{p.name}/pull/{number}",
+        simulated_lanes=local_lanes,
+        runs=local_runs,
+        jobs=local_jobs,
+        github_available=False,
+        github_error=error_code,
+    )

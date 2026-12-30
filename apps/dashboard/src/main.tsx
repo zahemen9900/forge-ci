@@ -5,6 +5,7 @@ import { App } from "./app/App";
 import "./styles/global.css";
 import "./styles/activity.css";
 import "./styles/runs.css";
+import "./styles/pulls.css";
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider
     client={

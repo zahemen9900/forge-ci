@@ -88,8 +88,10 @@ test("private projects, role changes, exact identity and logout", async ({
       ],
     }),
   );
-  await page.route("**/api/v1/projects/11/pulls*", (route) =>
-    route.fulfill({
+  await page.route("**/api/v1/projects/11/pulls**", (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname.endsWith("/detail")) return route.fulfill({ status: 404 });
+    return route.fulfill({
       json: [
         {
           title: "Improve retrieval tests",
@@ -114,8 +116,8 @@ test("private projects, role changes, exact identity and logout", async ({
           draft: true,
         },
       ],
-    }),
-  );
+    });
+  });
   await page.route("**/api/v1/projects/12/pulls*", (route) =>
     route.fulfill({ json: [] }),
   );
@@ -131,6 +133,9 @@ test("private projects, role changes, exact identity and logout", async ({
   await expect(page.getByText("Improve retrieval tests")).toBeVisible();
   await expect(page.getByText("Simulated · SDK")).toBeVisible();
   await page.getByRole("button", { name: "Improve retrieval tests" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Improve retrieval tests/ }),
+  ).toBeVisible();
   await expect(page.getByText("a".repeat(40), { exact: true })).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath("pulls.png"),
@@ -146,6 +151,7 @@ test("private projects, role changes, exact identity and logout", async ({
     path: test.info().outputPath("narrow.png"),
     fullPage: true,
   });
+  await page.getByRole("button", { name: "Pull requests" }).click();
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect.poll(() => refreshed).toBeTruthy();
   const menu = page.getByRole("combobox", { name: "Repository" });
@@ -382,9 +388,13 @@ test("closed pull requests stay listed, and their older runs open", async ({
           { id: 5, name: "a/b", active: true, has_runs: true, role: "viewer" },
         ]);
       case "projects/5/pulls/4":
+      case "projects/5/pulls/4/detail":
         return route.fulfill({ status: 404 });
       case "projects/5/pulls/3":
         return json({ ...list[1], number: 3, title: "On a later page" });
+      case "projects/5/pulls/3/detail":
+      case "projects/5/pulls/8/detail":
+        return route.fulfill({ status: 404 });
       case "projects/5/pulls": {
         const state = url.searchParams.get("state");
         return json(list.filter((p) => state === "all" || p.state === state));
@@ -431,42 +441,244 @@ test("closed pull requests stay listed, and their older runs open", async ({
   await strip.getByRole("button").last().hover();
   await expect(page.getByRole("tooltip")).toContainText("Succeeded1m 40s");
   await page.getByRole("button", { name: "Merged work" }).click();
-  await page.getByRole("listitem").first().getByRole("link").click();
+  await expect(
+    page.getByRole("heading", { name: /Merged work/ }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: /Open run/ }).click();
   await expect(page).toHaveURL(/runs\?project=5&actions=900/);
   await expect(page.getByRole("heading", { name: "CI #900" })).toBeVisible();
   await page.getByRole("button", { name: /^Test/ }).click();
   await expect(page.getByLabel("Job details")).toContainText("vps-2");
-  // Back finds the same filter and row.
+  // Link from a run opens the pull request's own view.
   await page.getByRole("link", { name: "#8" }).click();
   await expect(
-    page.getByRole("button", { name: "Merged work", expanded: true }),
+    page.getByRole("heading", { name: /Merged work/ }),
   ).toBeVisible();
-  // Nothing in a run's row is cut off beside the sidebar or on a phone.
-  for (const width of [1100, 820, 701, 675, 360]) {
-    await page.setViewportSize({ width, height: 800 });
-    const row = page.getByRole("listitem").first().getByRole("link");
-    expect(
-      await row.evaluate((el) => {
-        const end = el.getBoundingClientRect().right;
-        return (
-          el.scrollWidth <= el.clientWidth &&
-          el.querySelector("strong")!.clientWidth > 15 &&
-          [...el.children].every((c) => c.getBoundingClientRect().right <= end)
-        );
-      }),
-      `row at ${width}px`,
-    ).toBe(true);
-  }
   // A link can name one that the current page of the list does not have.
   await page.goto("/pulls?project=5&pull=3");
   await expect(
-    page.getByRole("button", { name: "On a later page", expanded: true }),
+    page.getByRole("heading", { name: /On a later page/ }),
   ).toBeVisible();
-  await expect(page.getByText("Still open")).toBeVisible();
   // A failed request is not mistaken for something that is gone.
   await page.goto("/pulls?project=5&pull=4");
   await expect(page.getByRole("alert")).toContainText("#4 could not be loaded");
-  await expect(page.getByText("Still open")).toBeVisible();
   await page.goto("/runs?project=5&actions=901");
   await expect(page.getByRole("alert")).toContainText("Unable to load");
+});
+
+test("pull request detail view shows commits, comments, reviews, and diffs", async ({
+  page,
+}) => {
+  const now = Math.floor(Date.now() / 1000);
+  const sha = "a".repeat(40);
+  const detail = {
+    number: 132,
+    title: "Translate uploaded signing videos up to 10 minutes",
+    body: "## Summary\n- [x] Chunk video decoding\n- [x] Merge transcripts\n\nSee [design doc](https://github.com/acme/app).",
+    author: "zahemen9900",
+    state: "open",
+    draft: false,
+    head_sha: sha,
+    base_sha: "b".repeat(40),
+    ref: "claude/long-signing-videos",
+    base_ref: "main",
+    fork: false,
+    created: now - 7200,
+    updated: now - 1800,
+    closed: null,
+    merged: null,
+    merged_by: null,
+    mergeable_state: "clean",
+    labels: [{ name: "sign2text", color: "ef581d" }],
+    assignees: ["zahemen9900"],
+    requested_reviewers: ["ama"],
+    additions: 48,
+    deletions: 12,
+    changed_files: 2,
+    commits_count: 2,
+    url: "https://github.com/acme/app/pull/132",
+    simulated_lanes: [],
+    runs: [
+      {
+        id: 700,
+        workflow: "CI",
+        sha,
+        created: now - 1200,
+        completed: now - 1020,
+        states: [{ status: "completed", conclusion: "success", runnable: true }],
+      },
+    ],
+    jobs: [
+      {
+        id: 701,
+        run_id: 700,
+        workflow: "CI",
+        name: "Backend tests",
+        status: "completed",
+        conclusion: "success",
+        runnable: true,
+        sha,
+        created: now - 1200,
+        started: now - 1190,
+        completed: now - 1020,
+        worker: "vps-1",
+        url: "https://github.com/acme/app/actions/runs/700/job/701",
+      },
+    ],
+    commits: [
+      {
+        sha,
+        message: "feat: chunk signing video translation\n\nHandles up to 10m uploads.",
+        author: "zahemen9900",
+        author_name: "Zahemen",
+        authored: now - 3600,
+        url: "https://github.com/acme/app/commit/" + sha,
+      },
+    ],
+    commits_truncated: false,
+    files: [
+      {
+        filename: "apps/api/video/chunker.py",
+        status: "modified",
+        additions: 36,
+        deletions: 12,
+        changes: 48,
+        patch:
+          "@@ -10,4 +10,5 @@ def decode_chunks(video):\n     limit = 60\n-    max_minutes = 2\n+    max_minutes = 10\n+    overlap_sec = 1.5\n     return split(video, max_minutes)\n",
+        url: "https://github.com/acme/app/blob/aaa/apps/api/video/chunker.py",
+      },
+      {
+        filename: "docs/video-limits.md",
+        status: "added",
+        additions: 12,
+        deletions: 0,
+        changes: 12,
+        patch: "@@ -0,0 +1,2 @@\n+# Long Videos\n+Supports up to 10 minutes.\n",
+        url: "https://github.com/acme/app/blob/aaa/docs/video-limits.md",
+      },
+    ],
+    files_truncated: false,
+    comments: [
+      {
+        id: 1,
+        author: "ama",
+        author_association: "COLLABORATOR",
+        body: "Tested a 9-minute clip — memory stayed flat!",
+        created: now - 900,
+        url: "https://github.com/acme/app/pull/132#issuecomment-1",
+      },
+    ],
+    comments_truncated: false,
+    reviews: [
+      {
+        id: 2,
+        author: "ama",
+        state: "APPROVED",
+        body: "Clean implementation.",
+        submitted: now - 600,
+        commit_sha: sha,
+        url: "https://github.com/acme/app/pull/132#pullrequestreview-2",
+      },
+    ],
+    review_comments: [
+      {
+        id: 3,
+        review_id: 2,
+        author: "ama",
+        body: "Great choice on the 1.5s overlap window.",
+        path: "apps/api/video/chunker.py",
+        line: 13,
+        original_line: 13,
+        side: "RIGHT",
+        diff_hunk: "@@ -10,4 +10,5 @@ def decode_chunks(video):\n+    overlap_sec = 1.5",
+        created: now - 650,
+        outdated: false,
+        url: "https://github.com/acme/app/pull/132#discussion_r3",
+      },
+    ],
+    review_comments_truncated: false,
+    github_available: true,
+    github_error: null,
+  };
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice(8);
+    if (path === "session")
+      return route.fulfill({
+        json: { configured: true, login: "zahemen9900", cache_id: "z", csrf: "x" },
+      });
+    if (path === "projects")
+      return route.fulfill({
+        json: [
+          {
+            id: 5,
+            name: "acme/app",
+            active: true,
+            has_runs: true,
+            role: "administrator",
+          },
+        ],
+      });
+    if (path === "projects/5/pulls")
+      return route.fulfill({
+        json: [
+          {
+            number: 132,
+            title: detail.title,
+            author: detail.author,
+            state: "open",
+            draft: false,
+            head_sha: sha,
+            base_sha: detail.base_sha,
+            ref: detail.ref,
+            fork: false,
+            simulated_lanes: [],
+            runs: detail.runs,
+          },
+        ],
+      });
+    if (path === "projects/5/pulls/132/detail")
+      return route.fulfill({ json: detail });
+    return route.fulfill({ json: [] });
+  });
+
+  await page.goto("/pulls/132?project=5");
+  await expect(
+    page.getByRole("heading", { name: /Translate uploaded signing videos/ }),
+  ).toBeVisible();
+  await expect(page.getByText("2 of 2 tasks")).toBeVisible();
+  await expect(page.getByText("Backend tests")).toBeVisible();
+  await expect(page.getByText("Tested a 9-minute clip")).toBeVisible();
+  await expect(page.getByText("Clean implementation.")).toBeVisible();
+
+  // Switch to Files changed tab via review comment jump button.
+  await page.getByRole("button", { name: "View in diff" }).click();
+  await expect(
+    page.getByRole("tab", { name: /Files changed/ }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByText("Great choice on the 1.5s overlap window."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Split" }).click();
+  await expect(page.getByRole("button", { name: "Split" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  // Commits tab
+  await page.getByRole("tab", { name: /Commits/ }).click();
+  await expect(
+    page.getByText("feat: chunk signing video translation"),
+  ).toBeVisible();
+
+  // No horizontal overflow on a narrow phone viewport.
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const tabName of [/Overview/, /Commits/, /Checks & CI/, /Files changed/]) {
+    await page.getByRole("tab", { name: tabName }).click();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+      `mobile overflow on ${tabName}`,
+    ).toBe(true);
+  }
 });

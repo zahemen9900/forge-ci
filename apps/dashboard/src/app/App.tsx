@@ -14,6 +14,7 @@ export function App() {
         <Route element={<AppShell />}>
           <Route index element={<OverviewPage />} />
           <Route path="pulls" element={<PullRequestsPage />} />
+          <Route path="pulls/:number" element={<PullRequestsPage />} />
           <Route path="runs" element={<RunsPage />} />
           <Route path="workers" element={<WorkersPage />} />
           <Route path="new" element={<NewProjectPage />} />

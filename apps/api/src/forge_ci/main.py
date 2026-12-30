@@ -20,6 +20,7 @@ from .config import Settings
 from .database.engine import create_db_engine, create_session_factory
 from .github import auth, inbox, projects
 from .github.provider import app_jwt
+from .github.pulls import GitHubPulls
 from .github.sync import consume
 from .scheduler import api, evidence, worker
 
@@ -49,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         github = settings.github
         if github and github.private_key:
             tasks.append(asyncio.create_task(consume(engine, settings)))
+            app.state.pulls_api = GitHubPulls(client, lambda p: app_jwt(github.signing_app(p)))
             if settings.actions:
                 wake = asyncio.Event()
                 loop = asyncio.get_running_loop()
@@ -86,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine
     app.state.actions_api = None
+    app.state.pulls_api = None
     app.state.actions_failures = {}
     app.state.wake_actions = lambda delay=0.0: None
     app.state.session_factory = create_session_factory(engine)
