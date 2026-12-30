@@ -315,13 +315,9 @@ class GitHubPulls:
             for item in (raw.get("labels") or [])
             if isinstance(item, dict) and isinstance(item.get("name"), str)
         ]
-        assignees = [
-            safe_login(u) for u in (raw.get("assignees") or []) if isinstance(u, dict)
-        ]
+        assignees = [safe_login(u) for u in (raw.get("assignees") or []) if isinstance(u, dict)]
         reviewers = [
-            safe_login(u)
-            for u in (raw.get("requested_reviewers") or [])
-            if isinstance(u, dict)
+            safe_login(u) for u in (raw.get("requested_reviewers") or []) if isinstance(u, dict)
         ]
         merged_by = safe_login(raw["merged_by"]) if isinstance(raw.get("merged_by"), dict) else None
         mergeable_state = raw.get("mergeable_state")
