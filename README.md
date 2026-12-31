@@ -64,10 +64,13 @@ Remove steps that store npm or pip downloads with `actions/cache` or `cache: npm
 | Page | What you can do there |
 |---|---|
 | **Overview** | See the job that runs now, the queue and how long recent jobs took |
+| **All activity** | Follow the jobs of every repository and server in one list |
 | **Runs** | Search all jobs, or choose a workflow to see it as a graph that you can move and zoom |
 | **Pull requests** | See open pull requests, and closed ones that ran here, with their runs |
 | **Workers** | Choose a server to see its state, storage, network use and recent jobs. Administrators can pause, drain, add or remove one. |
 | **Settings** | Change the theme and see every connected repository. The menu in the sidebar lists only those where CI has run. |
+
+Press `Ctrl+K` or `⌘K` anywhere to search pages, repositories, pull requests and runs. Turn on **Build notifications** in Settings to hear from your browser when a build ends while the dashboard is open.
 
 **Open run** fills the page with one run. Choose a job in the graph for its log, the time left or taken, and the server it ran on. Select a step for its output or **All logs** for the whole job. The page address keeps the run and the job, so you can bookmark them. While a job runs, Forge checks GitHub for its log every 15 seconds. If the log is still processing or has expired, the link to GitHub stays available.
 

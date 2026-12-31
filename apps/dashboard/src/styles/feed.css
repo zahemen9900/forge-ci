@@ -1,0 +1,331 @@
+/* Jobs of every repository. */
+.feed-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.feed-cards > div {
+  --state: var(--sub);
+  padding: 16px 18px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+}
+.feed-cards > [data-some="true"][data-kind="running"] {
+  --state: var(--amber);
+}
+.feed-cards > [data-some="true"][data-kind="failed"] {
+  --state: var(--red);
+}
+.feed-cards
+  > [data-some="true"]:is([data-kind="queued"], [data-kind="servers"]) {
+  --state: var(--accent);
+}
+.feed-cards dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.feed-cards dt svg {
+  color: var(--state);
+}
+.feed-cards dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 9px;
+  margin-top: 6px;
+}
+.feed-cards strong {
+  font-size: 27px;
+  line-height: 1.3;
+  letter-spacing: -0.8px;
+  font-variant-numeric: tabular-nums;
+}
+.ci .feed-cards small {
+  font-size: 12.5px;
+}
+.ci section.feed:not(.history) {
+  padding: 0;
+  overflow: hidden;
+}
+.feed-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--edge);
+}
+.feed-tools .segments {
+  margin: 0;
+}
+.ci .feed-tools .segments button {
+  padding-inline: 11px;
+}
+.feed-tools label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 140px;
+  min-width: 0;
+  color: var(--sub);
+}
+.feed-tools label svg {
+  position: absolute;
+  left: 11px;
+}
+.ci .feed-tools input {
+  width: 100%;
+  height: 38px;
+  padding-left: 34px;
+  font-size: 13px;
+}
+.ci .feed-tools .switcher {
+  flex: 0 1 176px;
+  margin: 0;
+}
+.feed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.feed-list li {
+  position: relative;
+  display: grid;
+  grid-template-columns:
+    18px minmax(0, 1.5fr) minmax(0, 1.4fr) 68px minmax(0, 0.8fr)
+    106px 96px 15px;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 18px;
+}
+.feed-list li + li {
+  border-top: 1px solid var(--edge);
+}
+.feed-list li:hover {
+  background: var(--rail);
+}
+.feed-list li > svg {
+  color: var(--sub);
+}
+.ci .feed-list .job-title a {
+  padding: 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+.feed-list .job-title a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.feed-list .job-title a:focus-visible {
+  outline: none;
+}
+.feed-list .job-title a:focus-visible::after {
+  outline: 3px solid var(--accent);
+  outline-offset: -4px;
+}
+.feed-list .badge {
+  justify-self: start;
+}
+.feed-where {
+  min-width: 0;
+  font-size: 13px;
+}
+.feed-where > span,
+.feed-where small span,
+.feed-server span,
+.ci .feed-list .job-title small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ci .feed-list small {
+  font-size: 12px;
+  line-height: 1.55;
+}
+.ci .feed-where small,
+.ci small.feed-server {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.feed-time {
+  display: grid;
+  justify-items: end;
+  color: var(--sub);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.feed-time code {
+  color: var(--ink);
+}
+.ci .feed-pull a {
+  /* Above the link that covers the line. */
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--sub);
+  font:
+    12px Mono,
+    monospace;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.ci .feed-pull a:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.ci .feed-more {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--edge);
+  border-radius: 0;
+}
+.feed .empty {
+  border: 0;
+}
+@media (max-width: 1100px) {
+  .feed-cards small {
+    flex-basis: 100%;
+  }
+  .feed-tools label {
+    flex-basis: 200px;
+  }
+  .ci .feed-tools .switcher {
+    flex: 1 1 40%;
+  }
+  .feed-list li {
+    grid-template-columns:
+      18px minmax(0, 1.4fr) minmax(0, 1.3fr)
+      auto 106px 96px;
+  }
+  .feed-list li > :is(svg, .feed-server) {
+    display: none;
+  }
+}
+@media (max-width: 750px) {
+  .feed-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+  .feed-cards > div {
+    padding: 12px 13px;
+  }
+  .feed-cards strong {
+    font-size: 23px;
+  }
+  .feed-tools {
+    padding: 11px;
+    gap: 8px;
+  }
+  .feed-tools .segments {
+    display: flex;
+    width: 100%;
+  }
+  .ci .feed-tools .segments button {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 6px 3px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .feed-tools label {
+    flex-basis: 100%;
+  }
+  .ci .feed-tools .switcher {
+    flex: 1 1 0;
+  }
+  .feed-list li {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    gap: 4px 10px;
+    padding: 12px 13px;
+  }
+  .feed-where {
+    grid-area: 2 / 2;
+  }
+  .feed-list .badge {
+    grid-area: 1 / 3;
+    justify-self: end;
+  }
+  .feed-time {
+    grid-area: 2 / 3;
+  }
+  .feed-pull {
+    grid-area: 3 / 2 / auto / -1;
+  }
+  .feed-pull:empty {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .ci .feed-pull a {
+    padding: 8px 10px;
+  }
+}
+
+/* Build notifications: the bell in the toolbar and the switch in Settings. */
+.toolbar .bell[aria-pressed="true"] {
+  color: var(--accent);
+}
+.toggle {
+  gap: 10px;
+  flex-shrink: 0;
+  min-width: 84px;
+}
+.toggle i {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--sub);
+}
+.toggle i::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.toggle[aria-checked="true"] i {
+  background: var(--primary);
+}
+.toggle[aria-checked="true"] i::after {
+  translate: 14px;
+  background: white;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toggle i::after {
+    transition: translate 0.15s ease-out;
+  }
+}
+@media (max-width: 700px) {
+  /* The same control is in Settings. */
+  .toolbar .bell {
+    display: none;
+  }
+  /* With six pages, the longer names need two lines. */
+  nav a {
+    text-align: center;
+  }
+}

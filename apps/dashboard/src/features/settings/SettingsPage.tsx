@@ -4,6 +4,7 @@ import { Terminal, Sun, Moon, Copy, Check } from "lucide-react";
 import { useTheme } from "../../app/theme";
 import { useProjects, useSession } from "../../api/github";
 import { Loading } from "../../components/Loading";
+import { NotificationSettings } from "../notifications/NotificationControl";
 import { RepoList } from "../../components/RepoList";
 const commands = [
   ["forge github", "Connect an account or change repositories"],
@@ -99,6 +100,7 @@ export function SettingsPage() {
           ))}
         </div>
       </section>
+      <NotificationSettings />
       <Repositories />
       <section className="commands">
         <h2>

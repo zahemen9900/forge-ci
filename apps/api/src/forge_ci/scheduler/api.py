@@ -169,33 +169,38 @@ def mutate(request: Request, rid: str, action: Literal["cancel", "retry"]) -> Ru
         return view(db, rid)
 
 
+def servers(request: Request, db: Connection, projects: set[int]) -> list[Row]:
+    """The workers these repositories can use. The caller checks access to each repository."""
+    cfg = request.app.state.settings
+    ids = {w.id for w in cfg.scheduler.workers if w.project in projects} if cfg.scheduler else set()
+    extra: set[str] = set()
+    if cfg.actions:
+        extra = remote.names(db)
+        ids |= {w.id for w in cfg.actions.workers} | extra
+    result = []
+    for w in rows(
+        db,
+        "SELECT * FROM workers WHERE project=0 OR project IN (SELECT value FROM json_each(:ids))",
+        ids=json.dumps(sorted(projects)),
+    ):
+        if w["id"] in ids:
+            info = Registration.model_validate_json(w.pop("info"))
+            result.append(
+                dict(
+                    **w,
+                    **info.model_dump(),
+                    online=w["last_seen"] > time.time() - 30,
+                    remote=w["id"] in extra,
+                )
+            )
+    return result
+
+
 @router.get("/workers")
 def workers(request: Request, project_id: int) -> list[Row]:
     with request.app.state.engine.connect() as db:
         access(request, db, project_id)
-        cfg = request.app.state.settings
-        ids = (
-            {w.id for w in cfg.scheduler.workers if w.project == project_id}
-            if cfg.scheduler
-            else set()
-        )
-        extra: set[str] = set()
-        if cfg.actions:
-            extra = remote.names(db)
-            ids |= {w.id for w in cfg.actions.workers} | extra
-        result = []
-        for w in rows(db, "SELECT * FROM workers WHERE project IN (:p,0)", p=project_id):
-            if w["id"] in ids:
-                info = Registration.model_validate_json(w.pop("info"))
-                result.append(
-                    dict(
-                        **w,
-                        **info.model_dump(),
-                        online=w["last_seen"] > time.time() - 30,
-                        remote=w["id"] in extra,
-                    )
-                )
-        return result
+        return servers(request, db, {project_id})
 
 
 @router.post("/workers/{worker}/{action}")

@@ -1,32 +1,36 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSession, useProjects, api } from "../api/github";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, NavLink, Outlet, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  NavLink,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import {
   ArrowUpRight,
-  LayoutGrid,
-  GitPullRequest,
+  Layers,
   SquareTerminal,
-  Cpu,
-  Settings,
   Moon,
   Sun,
   Box,
   LogOut,
   Play,
+  Search,
 } from "lucide-react";
+import { CommandPalette } from "../components/CommandPalette";
 import { RepoSwitcher } from "../components/RepoSwitcher";
 import { Terrain } from "../components/Terrain";
 import { HealthCard } from "../features/health/HealthCard";
+import { BuildStatus } from "../features/notifications/BuildStatus";
+import { NotificationBell } from "../features/notifications/NotificationControl";
+import { pages } from "./pages";
 import { useTheme } from "./theme";
 
-const pages = [
-  ["/", "Overview", LayoutGrid],
-  ["/runs", "Runs", SquareTerminal],
-  ["/pulls", "Pull requests", GitPullRequest],
-  ["/workers", "Workers", Cpu],
-  ["/settings", "Settings", Settings],
-] as const;
+const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
+
 export function AppShell() {
   const { theme, toggle } = useTheme();
   const session = useSession();
@@ -43,8 +47,7 @@ export function AppShell() {
     },
   });
   const user = session.isSuccess ? session.data.login : undefined;
-  const cacheId =
-    user && !session.isError ? session.data?.cache_id : undefined;
+  const cacheId = user && !session.isError ? session.data?.cache_id : undefined;
   const prevCacheId = useRef<string | undefined>(cacheId);
   // Evict cached private queries immediately on logout, expiry, or account switch.
   useEffect(() => {
@@ -58,7 +61,10 @@ export function AppShell() {
     }
   }, [cache, cacheId]);
   const locked = session.data?.configured && !user;
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const everywhere = pathname === "/activity";
   const projects = useProjects(cacheId);
   const repos =
     projects.isSuccess && user && !session.isError ? projects.data : [];
@@ -67,6 +73,30 @@ export function AppShell() {
   // The open repository stays listed, so the menu never shows a wrong name.
   const listed = repos.filter((p) => p.has_runs || p === project);
   const search = project ? "?project=" + project.id : "";
+  function openRepo(id: number) {
+    navigate({
+      // The same number is a different pull request in another repository.
+      pathname: pathname.startsWith("/pulls/") ? "/pulls" : pathname,
+      // This page lists every repository, so show only the chosen one.
+      search: "?project=" + id + (everywhere ? "&repo=" + id : ""),
+    });
+  }
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    if (locked) return;
+    const press = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== "k") return;
+      // Browsers use the same keys for their address bar.
+      e.preventDefault();
+      if (!e.repeat) setSearching((open) => !open);
+    };
+    window.addEventListener("keydown", press);
+    return () => {
+      window.removeEventListener("keydown", press);
+      setSearching(false);
+    };
+  }, [locked]);
   if (locked) {
     return (
       <main className="auth-screen">
@@ -126,11 +156,7 @@ export function AppShell() {
           Forge CI
         </strong>
         {repos.length > 0 && (
-          <RepoSwitcher
-            repos={listed}
-            selected={project}
-            onSelect={(id) => setParams({ project: String(id) })}
-          />
+          <RepoSwitcher repos={listed} selected={project} onSelect={openRepo} />
         )}
         <nav aria-label="Primary">
           {pages.map(([to, label, Icon]) => (
@@ -145,7 +171,12 @@ export function AppShell() {
       <div className="workspace">
         <header className="toolbar">
           <div className="context">
-            {project ? (
+            {everywhere && project ? (
+              <>
+                <Layers size={16} />
+                <strong>All repositories</strong>
+              </>
+            ) : project ? (
               <>
                 <Box size={16} />
                 <strong>{project.name}</strong>
@@ -155,6 +186,18 @@ export function AppShell() {
               "Workspace"
             )}
           </div>
+          <button
+            className="palette-open"
+            aria-label="Open command palette"
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Control+K Meta+K"
+            title={"Search or jump to (" + shortcut + ")"}
+            onClick={() => setSearching(true)}
+          >
+            <Search size={16} />
+            <span>Search</span>
+            <kbd>{shortcut}</kbd>
+          </button>
           {repos.length > 0 && (
             <Link
               className="run-new"
@@ -165,6 +208,7 @@ export function AppShell() {
               <span>Run CI on a new project</span>
             </Link>
           )}
+          {user && <NotificationBell />}
           <button
             className="theme"
             onClick={toggle}
@@ -194,6 +238,17 @@ export function AppShell() {
           <Outlet />
         </main>
       </div>
+      {cacheId && <BuildStatus key={cacheId} cacheId={cacheId} />}
+      {searching && (
+        <CommandPalette
+          key={"palette/" + cacheId}
+          repos={repos}
+          project={project}
+          cacheId={cacheId}
+          openRepo={openRepo}
+          close={() => setSearching(false)}
+        />
+      )}
     </div>
   );
 }
