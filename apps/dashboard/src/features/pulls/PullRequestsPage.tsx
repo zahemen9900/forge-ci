@@ -259,18 +259,33 @@ function PullList({
     });
   }
 
-  function buildSearch(next: {
-    state?: View;
-    pull?: number | null;
-    ci?: CiFilter;
-    q?: string;
-  }) {
-    const to = { state: view, pull: opened, ci, q: query, ...next };
-    const nextParams = new URLSearchParams({ project: String(project.id) });
-    if (to.state !== "all") nextParams.set("state", to.state);
-    if (to.ci !== "all") nextParams.set("ci", to.ci);
-    if (to.q.trim()) nextParams.set("q", to.q);
-    if (to.pull) nextParams.set("pull", String(to.pull));
+  function mergeSearch(
+    prev: URLSearchParams,
+    next: {
+      state?: View;
+      pull?: number | null;
+      ci?: CiFilter;
+      q?: string;
+    },
+  ) {
+    const nextParams = new URLSearchParams(prev);
+    nextParams.set("project", String(project.id));
+    if (next.state !== undefined) {
+      if (next.state === "all") nextParams.delete("state");
+      else nextParams.set("state", next.state);
+    }
+    if (next.ci !== undefined) {
+      if (next.ci === "all") nextParams.delete("ci");
+      else nextParams.set("ci", next.ci);
+    }
+    if (next.q !== undefined) {
+      if (!next.q) nextParams.delete("q");
+      else nextParams.set("q", next.q);
+    }
+    if (next.pull !== undefined) {
+      if (!next.pull) nextParams.delete("pull");
+      else nextParams.set("pull", String(next.pull));
+    }
     return nextParams;
   }
 
@@ -280,11 +295,15 @@ function PullList({
     ci?: CiFilter;
     q?: string;
   }) {
-    const nextParams = buildSearch(next);
     if (routeParams.number) {
-      navigate({ pathname: "/pulls", search: "?" + nextParams.toString() });
+      navigate({
+        pathname: "/pulls",
+        search: "?" + mergeSearch(params, next).toString(),
+      });
     } else {
-      setParams(nextParams, { replace: next.pull === opened });
+      setParams((prev) => mergeSearch(prev, next), {
+        replace: next.pull === undefined || next.pull === opened,
+      });
     }
   }
 

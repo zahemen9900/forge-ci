@@ -271,3 +271,37 @@ def test_a_dashboard_without_an_answer_is_closed(monkeypatch, opened):
     with pytest.raises(Failure, match="did not answer"):
         cli.tunnel(cli.argparse.Namespace(local_port=None, no_browser=False))
     assert not opened and not dashboard.folder().exists()
+
+
+def test_open_does_not_wait_for_a_blocking_browser(monkeypatch, computer, capsys):
+    """A custom $BROWSER handled by GenericBrowser must not block `forge open`."""
+    import webbrowser
+
+    seen = computer / "browser.txt"
+    fake = computer / "fake-browser"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys, time\n"
+        f"open({str(seen)!r}, 'w').write(f'{{os.getpid()}}\\n{{sys.argv[1]}}\\n')\n"
+        "time.sleep(60)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(cli.webbrowser, "get", lambda: webbrowser.GenericBrowser(str(fake)))
+
+    started = time.monotonic()
+    forge(monkeypatch, "open")
+    elapsed = time.monotonic() - started
+    assert elapsed < 10
+
+    until(lambda: seen.is_file() and len(seen.read_text().splitlines()) >= 2)
+    pid_text, url = seen.read_text().splitlines()[:2]
+    pid = int(pid_text)
+    try:
+        assert url == f"http://127.0.0.1:{cli.DASHBOARD_PORT}{LINK}"
+        assert os.getsid(pid) == pid != os.getsid(0)
+        assert "close this terminal" in capsys.readouterr().out
+    finally:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
