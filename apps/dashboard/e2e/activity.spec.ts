@@ -181,6 +181,25 @@ test("all activity lists every repository, filters it and opens the right job", 
   expect(after - before).toBeLessThanOrEqual(2);
 });
 
+test("columns line up between rows on a mid-width screen", async ({ page }) => {
+  await fixture(page);
+  await page.setViewportSize({ width: 1040, height: 844 });
+  await page.goto("/activity?project=12");
+  await expect(page.getByRole("link", { name: /^Unit tests/ })).toBeVisible();
+  for (const column of [".feed-where", ".badge", ".feed-time"]) {
+    const starts = await page
+      .locator(".feed-list li " + column)
+      .evaluateAll((all) => all.map((e) => e.getBoundingClientRect().left));
+    expect(starts.length).toBeGreaterThan(1);
+    expect(new Set(starts.map(Math.round)).size, column).toBe(1);
+  }
+  const spill = await page
+    .locator(".feed-time")
+    .evaluateAll((all) => all.map((e) => e.scrollWidth - e.clientWidth));
+  expect(Math.max(...spill)).toBe(0);
+  await fits(page, "activity-mid");
+});
+
 for (const width of [390, 360])
   test(`nothing is wider than a ${width}px screen, in both themes`, async ({
     page,

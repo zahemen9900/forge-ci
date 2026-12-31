@@ -99,7 +99,7 @@
   display: grid;
   grid-template-columns:
     18px minmax(0, 1.5fr) minmax(0, 1.4fr) 68px minmax(0, 0.8fr)
-    106px 96px 15px;
+    106px 106px 15px;
   align-items: center;
   gap: 14px;
   padding: 12px 18px;
@@ -215,7 +215,7 @@
   .feed-list li {
     grid-template-columns:
       18px minmax(0, 1.4fr) minmax(0, 1.3fr)
-      auto 106px 96px;
+      68px 106px 106px;
   }
   .feed-list li > :is(svg, .feed-server) {
     display: none;
