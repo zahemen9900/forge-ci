@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import { App } from "../app/App";
@@ -74,13 +74,19 @@ async function start(at = "/settings?project=11") {
   await screen.findByRole("combobox", { name: "Repository" });
   return userEvent.setup();
 }
-const box = () => screen.getByRole("combobox", { name: "Search or jump to" });
+// Role queries walk the whole app, so only the first test looks by role.
+const box = () => screen.getByLabelText("Search or jump to");
 const active = () =>
   document.getElementById(box().getAttribute("aria-activedescendant")!);
+const palette = () => box().closest("dialog")!;
 const options = () =>
-  screen
-    .getAllByRole("option")
-    .map((o) => o.querySelector("strong")!.textContent);
+  [...palette().querySelectorAll('[role="option"] strong')].map(
+    (name) => name.textContent,
+  );
+async function search(user: UserEvent, words: string) {
+  await user.clear(box());
+  await user.paste(words);
+}
 const address = () => screen.getByTestId("address").textContent;
 
 it("opens with Ctrl+K or ⌘K, also while typing, and closes with the same keys", async () => {
@@ -90,7 +96,9 @@ it("opens with Ctrl+K or ⌘K, also while typing, and closes with the same keys"
   await user.keyboard("k");
   expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
   await user.keyboard("{Control>}k{/Control}");
-  expect(box()).toHaveFocus();
+  expect(
+    screen.getByRole("combobox", { name: "Search or jump to" }),
+  ).toHaveFocus();
   await user.keyboard("{Control>}k{/Control}");
   expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
   expect(field).toHaveFocus();
@@ -155,17 +163,17 @@ it("finds loaded pull requests and runs of the open repository only", async () =
   const user = await start();
   await user.keyboard("{Control>}k{/Control}#41");
   expect(options()).toEqual(["#41 Sell gift cards"]);
-  await user.clear(box());
-  await user.type(box(), "other repository");
+  await search(user, "other repository");
   expect(screen.queryByText("#77 Other repository")).toBeNull();
-  await user.clear(box());
-  await user.type(box(), "gifts{Enter}");
+  await search(user, "gifts");
+  await user.keyboard("{Enter}");
   expect(address()).toBe("/pulls?project=11&pull=41");
-  await user.keyboard("{Control>}k{/Control}elsewhere");
-  expect(screen.queryAllByRole("option")).toEqual([]);
+  await user.keyboard("{Control>}k{/Control}");
+  await search(user, "elsewhere");
+  expect(options()).toEqual([]);
   expect(screen.getByText(/Nothing matches/)).toBeVisible();
-  await user.clear(box());
-  await user.type(box(), "release{Enter}");
+  await search(user, "release");
+  await user.keyboard("{Enter}");
   expect(address()).toBe("/runs?project=11&actions=900");
 });
 

@@ -55,10 +55,11 @@ async function show(body: unknown, at = "/activity", status = 200) {
     </MemoryRouter>,
   );
 }
+// Role queries walk the whole page, which is slow with many rows.
 const listed = () =>
-  within(screen.getByRole("list", { name: "Jobs" }))
-    .getAllByRole("listitem")
-    .map((li) => li.querySelector("strong")!.textContent);
+  [...screen.getByLabelText("Jobs").querySelectorAll("li strong")].map(
+    (name) => name.textContent,
+  );
 
 it("lists open work first, then what ended last, over every repository", async () => {
   await show(view(jobs));
@@ -120,7 +121,8 @@ it("filters by status, repository, server and words, and can clear them", async 
   await user.click(screen.getByRole("combobox", { name: "Server" }));
   await user.click(screen.getByRole("option", { name: "bashrack-vps" }));
   expect(listed()).toEqual(["Browser tests"]);
-  await user.type(screen.getByRole("searchbox"), "nothing like this");
+  await user.click(screen.getByRole("searchbox"));
+  await user.paste("nothing like this");
   expect(screen.getByText("No matching jobs")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(listed()).toHaveLength(5);
@@ -147,7 +149,9 @@ it("shows long lists in parts", async () => {
   await show(view(Array.from({ length: 70 }, (_, i) => job(i + 1))));
   await screen.findByText("Job 70");
   expect(listed()).toHaveLength(50);
-  await userEvent.click(screen.getByRole("button", { name: "Show 20 more" }));
+  await userEvent.click(
+    screen.getByText("Show 20 more", { selector: "button" }),
+  );
   expect(listed()).toHaveLength(70);
 });
 
