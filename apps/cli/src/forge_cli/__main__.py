@@ -32,6 +32,7 @@ from .github import Setup, exchange, sign_in
 from .ssh import INSTALLED, Disconnected, Failure, Server, Stopped
 
 INSTALL_URL = re.compile(r"https://github[.]com/apps/[A-Za-z0-9_-]+/installations/new")
+_OPEN_BROWSER = webbrowser.open
 REMOTE = files("forge_cli") / "remote"
 STAGE = ".cache/forge-ci-install"
 DASHBOARD_PORT = 8421
@@ -53,7 +54,31 @@ def confirm(question: str, yes: bool) -> None:
 
 def browse(url: str) -> None:
     print("Opening your browser. If nothing opens, visit:\n  " + url)
-    webbrowser.open(url)
+    if webbrowser.open is not _OPEN_BROWSER:
+        webbrowser.open(url)
+        return
+    if not url.startswith(("http://", "https://")):
+        return
+    try:
+        browser = webbrowser.get()
+    except webbrowser.Error:
+        return
+    # GenericBrowser (used for custom $BROWSER paths such as Windows Chrome under WSL)
+    # calls Popen.wait(), which blocks `forge open` in the terminal until the browser closes.
+    if type(browser) is webbrowser.GenericBrowser:
+        args = [arg.replace("%s", url) for arg in browser.args]
+        with contextlib.suppress(OSError):
+            subprocess.Popen(
+                [browser.name, *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                start_new_session=os.name != "nt",
+            )
+        return
+    with contextlib.suppress(webbrowser.Error):
+        browser.open(url)
 
 
 def sizes(args: argparse.Namespace) -> list[str]:
