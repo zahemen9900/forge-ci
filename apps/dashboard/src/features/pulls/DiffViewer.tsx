@@ -32,6 +32,7 @@ import {
   type FileTreeNode,
   type ReviewThread,
 } from "./diff";
+import { detectLang, highlightDiffLine, type Lang } from "./highlight";
 
 type ViewMode = "unified" | "split";
 
@@ -64,19 +65,26 @@ function StatusIcon({ status }: { status: string }) {
   return <FileCode2 size={14} />;
 }
 
-function LineText({ line }: { line: DiffLine }) {
-  if (!line.spans) return <>{line.text || " "}</>;
+function LineText({ line, lang }: { line: DiffLine; lang: Lang | null }) {
+  if (!line.text) return <> </>;
+  const segments = highlightDiffLine(line.text, lang, line.spans);
   return (
     <>
-      {line.spans.map((span, idx) =>
-        span.changed ? (
+      {segments.map((seg, idx) => {
+        const inner =
+          seg.kind === "plain" ? (
+            seg.text
+          ) : (
+            <span className={"tok-" + seg.kind}>{seg.text}</span>
+          );
+        return seg.changed ? (
           <mark key={idx} className="diff-word">
-            {span.text}
+            {inner}
           </mark>
         ) : (
-          <Fragment key={idx}>{span.text}</Fragment>
-        ),
-      )}
+          <Fragment key={idx}>{inner}</Fragment>
+        );
+      })}
     </>
   );
 }
@@ -469,6 +477,7 @@ function FileDiffCard({
 }) {
   const [copied, setCopied] = useState(false);
   const st = statusInfo(file.status);
+  const lang = useMemo(() => detectLang(file.filename), [file.filename]);
   const hunks = useMemo(
     () => parsePatch(file.patch).map(annotateHunk),
     [file.patch],
@@ -604,11 +613,13 @@ function FileDiffCard({
               {mode === "unified" ? (
                 <UnifiedTable
                   hunks={hunks}
+                  lang={lang}
                   placed={showComments ? placed : new Map()}
                 />
               ) : (
                 <SplitTable
                   hunks={hunks}
+                  lang={lang}
                   placed={showComments ? placed : new Map()}
                 />
               )}
@@ -650,9 +661,11 @@ function FileDiffCard({
 
 function UnifiedTable({
   hunks,
+  lang,
   placed,
 }: {
   hunks: ReturnType<typeof parsePatch>;
+  lang: Lang | null;
   placed: Map<string, ReviewThread[]>;
 }) {
   return (
@@ -698,7 +711,7 @@ function UnifiedTable({
                           : ""}
                     </td>
                     <td className="line-code">
-                      <LineText line={line} />
+                      <LineText line={line} lang={lang} />
                     </td>
                   </tr>
                   {matched.length > 0 && (
@@ -722,9 +735,11 @@ function UnifiedTable({
 
 function SplitTable({
   hunks,
+  lang,
   placed,
 }: {
   hunks: ReturnType<typeof parsePatch>;
+  lang: Lang | null;
   placed: Map<string, ReviewThread[]>;
 }) {
   return (
@@ -781,7 +796,7 @@ function SplitTable({
                         className="line-code split-left"
                         data-kind={row.left?.kind ?? "empty"}
                       >
-                        {row.left ? <LineText line={row.left} /> : " "}
+                        {row.left ? <LineText line={row.left} lang={lang} /> : " "}
                       </td>
                       <td
                         className="line-num"
@@ -799,7 +814,7 @@ function SplitTable({
                         className="line-code"
                         data-kind={row.right?.kind ?? "empty"}
                       >
-                        {row.right ? <LineText line={row.right} /> : " "}
+                        {row.right ? <LineText line={row.right} lang={lang} /> : " "}
                       </td>
                     </tr>
                     {matched.length > 0 && (

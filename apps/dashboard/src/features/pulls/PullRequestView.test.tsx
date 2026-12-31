@@ -232,4 +232,89 @@ describe("PullRequestView", () => {
     ).toBeVisible();
     expect(screen.getByText("Unit tests")).toBeVisible();
   });
+
+  it("bypasses server cache with refresh=1 when clicking Refresh", async () => {
+    const user = userEvent.setup();
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(String(url));
+      return Response.json(
+        String(url).includes("refresh=1")
+          ? { ...detailFixture, title: "Updated diff inspector title" }
+          : detailFixture,
+      );
+    });
+    render(
+      <MemoryRouter initialEntries={["/pulls?project=11&pull=42"]}>
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <PullRequestView
+            project={project}
+            cacheId="test"
+            number={42}
+            back={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByRole("heading", { name: /Add streaming diff inspector/ }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(
+      await screen.findByRole("heading", { name: /Updated diff inspector title/ }),
+    ).toBeVisible();
+    expect(urls).toEqual([
+      "/api/v1/projects/11/pulls/42/detail",
+      "/api/v1/projects/11/pulls/42/detail?refresh=1",
+    ]);
+  });
+
+  it("hides bot noise and outdated review threads via discussion focus toggles", async () => {
+    const user = userEvent.setup();
+    renderView({
+      ...detailFixture,
+      comments: [
+        ...detailFixture.comments,
+        {
+          id: 99,
+          author: "coderabbitai[bot]",
+          body: "Automated bot summary",
+          created: 1798450750,
+          url: "https://github.com/acme/one/pull/42#issuecomment-99",
+        },
+      ],
+      review_comments: [
+        ...detailFixture.review_comments,
+        {
+          id: 4,
+          review_id: 2,
+          author: "bob",
+          body: "Old outdated nit",
+          path: "src/diff.ts",
+          line: null,
+          original_line: 1,
+          side: "RIGHT",
+          diff_hunk: "@@ -1 +1 @@",
+          created: 1798450795,
+          outdated: true,
+          url: "https://github.com/acme/one/pull/42#discussion_r4",
+        },
+      ],
+    });
+
+    expect(await screen.findByText("Automated bot summary")).toBeVisible();
+    expect(screen.getByText("Old outdated nit")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Hide bots/ }));
+    expect(screen.queryByText("Automated bot summary")).toBeNull();
+    expect(screen.getByText("Love how clean the split mode is!")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Hide outdated/ }));
+    expect(screen.queryByText("Old outdated nit")).toBeNull();
+    expect(screen.getByText("Good bump to 25.")).toBeVisible();
+  });
 });

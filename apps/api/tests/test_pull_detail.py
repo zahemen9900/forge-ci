@@ -237,10 +237,26 @@ def test_pull_detail_etag_caching(client):
     with httpx.Client(transport=transport) as http:
         client.app.state.pulls_api = GitHubPulls(http, lambda p: "app-jwt")
         first = client.get(PROJECT + "/pulls/7/detail")
-        second = client.get(PROJECT + "/pulls/7/detail")
-    assert first.status_code == 200 and second.status_code == 200
-    assert first.json() == second.json()
-    # Second request sent If-None-Match on every GET and reused cached token.
+        count_after_first = len(seen)
+        # Immediate repeat within TTL is served from server cache with zero GitHub calls,
+        # while still merging fresh local SQLite CI jobs.
+        with client.app.state.engine.begin() as db:
+            db.execute(
+                text("""INSERT INTO actions_jobs(id,project,run_id,workflow,name,branch,sha,event,
+                url,status,conclusion,runnable,runner,created,started,completed,seen,pull)
+                VALUES(601,11,901,'CI','Fresh job','topic',:sha,'pull_request',
+                'https://github.com/acme/one/actions/runs/901/job/601','in_progress',NULL,1,
+                NULL,1798450100,1798450105,NULL,1798450106,7)"""),
+                dict(sha=SHA),
+            )
+        cached = client.get(PROJECT + "/pulls/7/detail")
+        assert len(seen) == count_after_first
+        assert len(cached.json()["jobs"]) == 1
+        assert cached.json()["jobs"][0]["name"] == "Fresh job"
+        # Explicit refresh=1 bypasses the TTL and revalidates via ETag (304 Not Modified).
+        refreshed = client.get(PROJECT + "/pulls/7/detail?refresh=1")
+    assert first.status_code == 200 and cached.status_code == 200 and refreshed.status_code == 200
+    assert refreshed.json() == cached.json()
     token_posts = [item for item in seen if item[0] == "POST"]
     assert len(token_posts) == 1
     conditional_gets = [item for item in seen if item[0] == "GET" and item[2] is not None]

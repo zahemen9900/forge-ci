@@ -1,14 +1,16 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowLeft,
+  Bot,
   Check,
   CheckCircle2,
   ChevronRight,
   Clock,
   Copy,
+  EyeOff,
   ExternalLink,
   FileDiff,
   GitBranch,
@@ -30,6 +32,10 @@ import {
 } from "lucide-react";
 import {
   api,
+  CACHE_GC_TIME,
+  PR_DETAIL_GC_TIME,
+  pullDetailKey,
+  pullDetailStaleTime,
   type Project,
   type Pull,
   type PullComment,
@@ -129,6 +135,10 @@ const GITHUB_ERROR_COPY: Record<string, string> = {
     "Could not reach GitHub for live diffs and comments. Showing synced Forge CI data.",
 };
 
+function isBot(author: string) {
+  return author.endsWith("[bot]");
+}
+
 function reviewVerdict(state: string): {
   label: string;
   tone: "ok" | "bad" | "neutral";
@@ -158,18 +168,33 @@ export function PullRequestView({
   seed?: Pull;
   back: () => void;
 }) {
+  const cache = useQueryClient();
   const [params, setParams] = useSearchParams();
   const tab = TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "overview";
   const [focusFile, setFocusFile] = useState<string | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
 
+  const queryKey = pullDetailKey(cacheId, project.id, number);
   const detailQuery = useQuery({
-    queryKey: ["private", cacheId, project.id, "pull-detail", number],
+    queryKey,
     queryFn: () =>
       api<PullDetail>(`projects/${project.id}/pulls/${number}/detail`),
     retry: false,
-    gcTime: 0,
-    refetchInterval: 30000,
+    staleTime: (query) => pullDetailStaleTime(query.state.data),
+    gcTime: PR_DETAIL_GC_TIME,
+    refetchInterval: (query) =>
+      query.state.data?.state === "closed" ? false : 60_000,
+  });
+
+  // Explicit Refresh bypasses both client staleTime and server TTL cache.
+  const forceRefresh = useMutation({
+    mutationFn: () =>
+      api<PullDetail>(
+        `projects/${project.id}/pulls/${number}/detail?refresh=1`,
+      ),
+    onSuccess: (fresh) => {
+      cache.setQueryData(queryKey, fresh);
+    },
   });
 
   // Fallback to the summary endpoint if an older API doesn't expose /detail.
@@ -178,7 +203,8 @@ export function PullRequestView({
     queryFn: () => api<Pull>(`projects/${project.id}/pulls/${number}`),
     enabled: detailQuery.isError && !seed,
     retry: false,
-    gcTime: 0,
+    staleTime: 60_000,
+    gcTime: CACHE_GC_TIME,
   });
 
   const detail: PullDetail | undefined =
@@ -291,12 +317,16 @@ export function PullRequestView({
         </button>
         <div className="pr-nav-actions">
           <button
-            disabled={detailQuery.isFetching}
-            onClick={() => detailQuery.refetch()}
+            disabled={detailQuery.isFetching || forceRefresh.isPending}
+            onClick={() => forceRefresh.mutate()}
           >
             <RefreshCw
               size={14}
-              className={detailQuery.isFetching ? "spin" : undefined}
+              className={
+                detailQuery.isFetching || forceRefresh.isPending
+                  ? "spin"
+                  : undefined
+              }
             />
             Refresh
           </button>
@@ -396,6 +426,12 @@ export function PullRequestView({
           </div>
         )}
       </header>
+
+      {forceRefresh.isError && (
+        <p role="alert">
+          Could not refresh pull request details. Showing cached data.
+        </p>
+      )}
 
       {!loadingLive && !detail.github_available && (
         <div className="pr-notice warn" role="status">
@@ -513,6 +549,8 @@ function OverviewTab({
 }) {
   const navigate = useNavigate();
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
+  const [hideBots, setHideBots] = useState(false);
+  const [hideOutdated, setHideOutdated] = useState(false);
   const tasks = useMemo(() => countTasks(detail.body), [detail.body]);
 
   // Build unified chronological timeline of comments, reviews (with their threads), and standalone threads.
@@ -571,18 +609,71 @@ function OverviewTab({
     return items;
   }, [detail.comments, detail.reviews, threads]);
 
+  const botCount = useMemo(
+    () =>
+      timeline.filter((item) =>
+        item.kind === "comment"
+          ? isBot(item.comment.author)
+          : item.kind === "review"
+            ? isBot(item.review.author)
+            : isBot(item.thread.comments[0]?.author ?? ""),
+      ).length,
+    [timeline],
+  );
+
+  const outdatedCount = useMemo(
+    () => threads.filter((t) => t.outdated).length,
+    [threads],
+  );
+
   const visibleTimeline = useMemo(() => {
-    if (timelineFilter === "all") return timeline;
-    if (timelineFilter === "comments")
-      return timeline.filter((item) => item.kind === "comment");
-    if (timelineFilter === "reviews")
-      return timeline.filter((item) => item.kind === "review");
-    return timeline.filter(
-      (item) =>
-        item.kind === "thread" ||
-        (item.kind === "review" && item.threads.length > 0),
-    );
-  }, [timeline, timelineFilter]);
+    const out: TimelineItem[] = [];
+    for (const item of timeline) {
+      if (timelineFilter === "comments" && item.kind !== "comment") continue;
+      if (timelineFilter === "reviews" && item.kind !== "review") continue;
+      if (
+        timelineFilter === "threads" &&
+        item.kind !== "thread" &&
+        !(item.kind === "review" && item.threads.length > 0)
+      ) {
+        continue;
+      }
+
+      if (item.kind === "comment") {
+        if (hideBots && isBot(item.comment.author)) continue;
+        out.push(item);
+        continue;
+      }
+
+      if (item.kind === "thread") {
+        if (hideOutdated && item.thread.outdated) continue;
+        if (hideBots && isBot(item.thread.comments[0]?.author ?? "")) continue;
+        out.push(item);
+        continue;
+      }
+
+      if (hideBots && isBot(item.review.author)) continue;
+      const keptThreads = hideOutdated
+        ? item.threads.filter((t) => !t.outdated)
+        : item.threads;
+      if (
+        hideOutdated &&
+        item.threads.length > 0 &&
+        keptThreads.length === 0 &&
+        !item.review.body.trim() &&
+        item.review.state === "COMMENTED"
+      ) {
+        continue;
+      }
+      if (timelineFilter === "threads" && keptThreads.length === 0) continue;
+      out.push(
+        keptThreads === item.threads
+          ? item
+          : { ...item, threads: keptThreads },
+      );
+    }
+    return out;
+  }, [timeline, timelineFilter, hideBots, hideOutdated]);
 
   // Deduplicated latest review verdict per reviewer.
   const reviewers = useMemo(() => {
@@ -755,23 +846,49 @@ function OverviewTab({
               <small>{timeline.length}</small>
             </h2>
             {timeline.length > 0 && (
-              <div className="segments diff-segments" role="group" aria-label="Filter timeline">
-                {(
-                  [
-                    ["all", "All"],
-                    ["comments", "Comments"],
-                    ["reviews", "Reviews"],
-                    ["threads", "Code threads"],
-                  ] as const
-                ).map(([id, label]) => (
+              <div className="pr-timeline-controls">
+                {outdatedCount > 0 && (
                   <button
-                    key={id}
-                    aria-pressed={timelineFilter === id}
-                    onClick={() => setTimelineFilter(id)}
+                    className="diff-tool-btn"
+                    aria-pressed={hideOutdated}
+                    onClick={() => setHideOutdated((v) => !v)}
                   >
-                    {label}
+                    <EyeOff size={14} />
+                    <span>Hide outdated ({outdatedCount})</span>
                   </button>
-                ))}
+                )}
+                {botCount > 0 && (
+                  <button
+                    className="diff-tool-btn"
+                    aria-pressed={hideBots}
+                    onClick={() => setHideBots((v) => !v)}
+                  >
+                    <Bot size={14} />
+                    <span>Hide bots ({botCount})</span>
+                  </button>
+                )}
+                <div
+                  className="segments diff-segments"
+                  role="group"
+                  aria-label="Filter timeline"
+                >
+                  {(
+                    [
+                      ["all", "All"],
+                      ["comments", "Comments"],
+                      ["reviews", "Reviews"],
+                      ["threads", "Code threads"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      aria-pressed={timelineFilter === id}
+                      onClick={() => setTimelineFilter(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -787,8 +904,19 @@ function OverviewTab({
               <p>
                 {timeline.length === 0
                   ? "Comments, code reviews, and inline diff threads left on GitHub will appear here."
-                  : "Try selecting another filter to see the rest of the discussion."}
+                  : "Try clearing your discussion filters to see the rest of the activity."}
               </p>
+              {timeline.length > 0 && (
+                <button
+                  onClick={() => {
+                    setTimelineFilter("all");
+                    setHideBots(false);
+                    setHideOutdated(false);
+                  }}
+                >
+                  Reset filters
+                </button>
+              )}
             </div>
           ) : (
             <div className="pr-timeline">
@@ -802,6 +930,12 @@ function OverviewTab({
                           {c.author.slice(0, 2).toUpperCase()}
                         </span>
                         <strong>@{c.author}</strong>
+                        {isBot(c.author) && (
+                          <span className="pill-bot">
+                            <Bot size={11} />
+                            Bot
+                          </span>
+                        )}
                         {c.author_association && (
                           <span className="pill-muted">
                             {c.author_association.toLowerCase()}
@@ -842,6 +976,12 @@ function OverviewTab({
                           {r.author.slice(0, 2).toUpperCase()}
                         </span>
                         <strong>@{r.author}</strong>
+                        {isBot(r.author) && (
+                          <span className="pill-bot">
+                            <Bot size={11} />
+                            Bot
+                          </span>
+                        )}
                         <span className="review-pill" data-tone={verdict.tone}>
                           {verdict.tone === "ok" && <CheckCircle2 size={13} />}
                           {verdict.tone === "bad" && <XCircle size={13} />}

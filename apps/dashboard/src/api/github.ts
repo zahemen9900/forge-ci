@@ -179,6 +179,24 @@ export async function api(path: string, csrf?: string): Promise<unknown> {
   return response.status === 204 ? undefined : response.json();
 }
 
+/** Session-scoped in-memory cache lifetimes (evicted immediately on logout or account switch). */
+export const CACHE_GC_TIME = 15 * 60_000;
+export const PR_DETAIL_GC_TIME = 30 * 60_000;
+export const PR_OPEN_STALE_TIME = 60_000;
+export const PR_CLOSED_STALE_TIME = 5 * 60_000;
+
+export function pullDetailKey(
+  cacheId: string,
+  projectId: number,
+  number: number,
+) {
+  return ["private", cacheId, projectId, "pull-detail", number] as const;
+}
+
+export function pullDetailStaleTime(data?: PullDetail) {
+  return data?.state === "closed" ? PR_CLOSED_STALE_TIME : PR_OPEN_STALE_TIME;
+}
+
 export function useSession() {
   return useQuery({
     queryKey: ["session"],
@@ -186,7 +204,7 @@ export function useSession() {
     retry: false,
     refetchOnWindowFocus: "always",
     refetchInterval: 30000,
-    gcTime: 0,
+    gcTime: 5 * 60_000,
     staleTime: 10000,
   });
 }
@@ -197,7 +215,8 @@ export function useProjects(cacheId?: string) {
     queryFn: () => api<Project[]>("projects"),
     enabled: !!cacheId,
     retry: false,
-    gcTime: 0,
-    refetchInterval: 5000,
+    staleTime: 20_000,
+    gcTime: CACHE_GC_TIME,
+    refetchInterval: 15_000,
   });
 }

@@ -1,5 +1,10 @@
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ChevronRight,
@@ -10,19 +15,26 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   RefreshCw,
+  Search,
+  X,
 } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
 import { statusName } from "../../api/ci";
 import { runStatus } from "../runs/graph";
 import { HistoryStrip } from "../runs/HistoryStrip";
-import { When } from "../runs/JobActivity";
+import { Dot, When } from "../runs/JobActivity";
 import { useNow } from "../runs/timing";
 import {
   api,
+  CACHE_GC_TIME,
+  PR_DETAIL_GC_TIME,
+  pullDetailKey,
+  pullDetailStaleTime,
   useProjects,
   useSession,
   type Project,
   type Pull,
+  type PullDetail,
 } from "../../api/github";
 import { PullRequestView } from "./PullRequestView";
 
@@ -164,6 +176,23 @@ const views = [
   ["closed", "Closed"],
 ] as const;
 type View = (typeof views)[number][0];
+
+const ciFilters = [
+  ["all", "Any CI"],
+  ["passing", "Passing"],
+  ["failing", "Failing"],
+  ["running", "Running"],
+] as const;
+type CiFilter = (typeof ciFilters)[number][0];
+
+function pullCiBucket(pull: Pull): Exclude<CiFilter, "all"> | "none" {
+  const latest = pull.runs?.[0];
+  if (!latest) return "none";
+  const status = runStatus(latest.states);
+  if (status === "succeeded") return "passing";
+  if (["running", "queued", "blocked"].includes(status)) return "running";
+  return "failing";
+}
 const nothing: Record<View, [string, string]> = {
   all: [
     "No pull requests yet",
@@ -187,31 +216,70 @@ function PullList({
   cacheId: string;
   opened: number | null;
 }) {
+  const cache = useQueryClient();
   const navigate = useNavigate();
   const routeParams = useParams();
   const [params, setParams] = useSearchParams();
   const view = views.find(([v]) => v === params.get("state"))?.[0] ?? "all";
+  const ci = ciFilters.find(([v]) => v === params.get("ci"))?.[0] ?? "all";
+  const query = params.get("q") ?? "";
   const [offset, setOffset] = useState(0);
+  const lastSynced = useRef(project.synced);
+  // Refresh cached PR lists in place when GitHub sync finishes, without flashing blank.
+  useEffect(() => {
+    if (project.synced && project.synced !== lastSynced.current) {
+      lastSynced.current = project.synced;
+      void cache.invalidateQueries({
+        queryKey: ["private", cacheId, project.id, "pulls"],
+      });
+    }
+  }, [cache, cacheId, project.id, project.synced]);
   const pulls = useQuery({
-    queryKey: ["private", cacheId, project.id, project.synced, offset, view],
+    queryKey: ["private", cacheId, project.id, "pulls", view, offset],
     queryFn: () =>
       api<Pull[]>(
         `projects/${project.id}/pulls?limit=26&offset=${offset}&state=${view}`,
       ),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    gcTime: CACHE_GC_TIME,
     retry: false,
-    gcTime: 0,
     refetchInterval: 15000,
   });
 
-  function buildSearch(next: { state?: View; pull?: number | null }) {
-    const to = { state: view, pull: opened, ...next };
+  function prefetchPull(number: number) {
+    const key = pullDetailKey(cacheId, project.id, number);
+    const existing = cache.getQueryData<PullDetail>(key);
+    void cache.prefetchQuery({
+      queryKey: key,
+      queryFn: () =>
+        api<PullDetail>(`projects/${project.id}/pulls/${number}/detail`),
+      staleTime: pullDetailStaleTime(existing),
+      gcTime: PR_DETAIL_GC_TIME,
+    });
+  }
+
+  function buildSearch(next: {
+    state?: View;
+    pull?: number | null;
+    ci?: CiFilter;
+    q?: string;
+  }) {
+    const to = { state: view, pull: opened, ci, q: query, ...next };
     const nextParams = new URLSearchParams({ project: String(project.id) });
     if (to.state !== "all") nextParams.set("state", to.state);
+    if (to.ci !== "all") nextParams.set("ci", to.ci);
+    if (to.q.trim()) nextParams.set("q", to.q);
     if (to.pull) nextParams.set("pull", String(to.pull));
     return nextParams;
   }
 
-  function go(next: { state?: View; pull?: number | null }) {
+  function go(next: {
+    state?: View;
+    pull?: number | null;
+    ci?: CiFilter;
+    q?: string;
+  }) {
     const nextParams = buildSearch(next);
     if (routeParams.number) {
       navigate({ pathname: "/pulls", search: "?" + nextParams.toString() });
@@ -224,13 +292,34 @@ function PullList({
   const found = pulls.data?.filter(
     (p) => view === "all" || (p.state ?? "open") === view,
   );
-  const listed = found?.slice(0, size) ?? [];
+  const pageItems = found?.slice(0, size) ?? [];
+  const trimmedQuery = query.trim().toLowerCase();
+  const hasFilters = Boolean(trimmedQuery || ci !== "all");
+  const listed = pageItems.filter((p) => {
+    if (ci !== "all" && pullCiBucket(p) !== ci) return false;
+    if (!trimmedQuery) return true;
+    return (
+      p.title.toLowerCase().includes(trimmedQuery) ||
+      ("#" + p.number).includes(trimmedQuery) ||
+      String(p.number).includes(trimmedQuery) ||
+      p.author.toLowerCase().includes(trimmedQuery) ||
+      ("@" + p.author).toLowerCase().includes(trimmedQuery) ||
+      (p.ref ?? "").toLowerCase().includes(trimmedQuery)
+    );
+  });
   const now = useNow(
-    !opened && listed.some((p) => p.runs?.some((r) => r.completed === null)),
+    !opened && pageItems.some((p) => p.runs?.some((r) => r.completed === null)),
   );
 
   if (opened) {
-    const seed = pulls.data?.find((p) => p.number === opened);
+    const seed =
+      pulls.data?.find((p) => p.number === opened) ??
+      cache
+        .getQueriesData<Pull[]>({
+          queryKey: ["private", cacheId, project.id, "pulls"],
+        })
+        .flatMap(([, list]) => list ?? [])
+        .find((p) => p.number === opened);
     return (
       <PullRequestView
         key={opened}
@@ -247,28 +336,118 @@ function PullList({
     setOffset(to);
     go({ pull: null });
   }
+  const ciCounts = {
+    passing: pageItems.filter((p) => pullCiBucket(p) === "passing").length,
+    failing: pageItems.filter((p) => pullCiBucket(p) === "failing").length,
+    running: pageItems.filter((p) => pullCiBucket(p) === "running").length,
+  };
+  const anyRuns = pageItems.some((p) => (p.runs?.length ?? 0) > 0);
+
   return (
     <>
-      <div className="segments" role="group" aria-label="Show">
-        {views.map(([value, name]) => (
-          <button
-            key={value}
-            aria-pressed={value === view}
-            onClick={() => {
-              setOffset(0);
-              go({ state: value, pull: null });
-            }}
-          >
-            {name}
-          </button>
-        ))}
+      <div className="pulls-toolbar">
+        <div className="segments" role="group" aria-label="Show">
+          {views.map(([value, name]) => (
+            <button
+              key={value}
+              aria-pressed={value === view}
+              onClick={() => {
+                setOffset(0);
+                go({ state: value, pull: null });
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+
+        <label className="pulls-search">
+          <Search size={15} />
+          <input
+            type="search"
+            aria-label="Filter pull requests"
+            placeholder="Search title, #number, branch, or @author…"
+            value={query}
+            onChange={(e) => go({ q: e.target.value })}
+          />
+          {query && (
+            <button
+              type="button"
+              className="pulls-search-clear"
+              aria-label="Clear search"
+              onClick={() => go({ q: "" })}
+            >
+              <X size={13} />
+            </button>
+          )}
+        </label>
+
+        {(anyRuns || ci !== "all") && (
+          <div className="segments pulls-ci-filter" role="group" aria-label="Filter by CI status">
+            {ciFilters.map(([value, name]) => {
+              const count = value === "all" ? null : ciCounts[value];
+              return (
+                <button
+                  key={value}
+                  aria-pressed={value === ci}
+                  onClick={() => go({ ci: value })}
+                >
+                  {value !== "all" && (
+                    <Dot
+                      status={
+                        value === "passing"
+                          ? "succeeded"
+                          : value === "failing"
+                            ? "failed"
+                            : "running"
+                      }
+                    />
+                  )}
+                  <span>{name}</span>
+                  {count !== null && count > 0 && (
+                    <small className="filter-count">{count}</small>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
+
+      {hasFilters && found && (
+        <div className="pulls-filter-meta">
+          <small>
+            Showing {listed.length} of {pageItems.length} pull{" "}
+            {pageItems.length === 1 ? "request" : "requests"}
+          </small>
+          <button
+            className="link-btn"
+            onClick={() => go({ q: "", ci: "all" })}
+          >
+            Clear filters
+          </button>
+        </div>
+      )}
+
       {pulls.isPending ? (
         <p role="status">Loading pull requests…</p>
       ) : !found ? (
         <p role="alert">Unable to load pull requests.</p>
       ) : !listed.length ? (
-        <EmptyState title={nothing[view][0]} description={nothing[view][1]} />
+        hasFilters ? (
+          <div className="empty">
+            <h3>No matching pull requests</h3>
+            <p>
+              Try adjusting your search text or CI status filter to see more
+              pull requests.
+            </p>
+            <button onClick={() => go({ q: "", ci: "all" })}>
+              Clear filters
+            </button>
+          </div>
+        ) : (
+          <EmptyState title={nothing[view][0]} description={nothing[view][1]} />
+        )
       ) : (
         <section className="pulls" aria-label="Pull requests">
           {listed.map((p) => (
@@ -278,6 +457,7 @@ function PullList({
               pull={p}
               now={now}
               open={() => go({ pull: p.number })}
+              prefetch={() => prefetchPull(p.number)}
             />
           ))}
         </section>
@@ -304,13 +484,30 @@ function PullRow({
   pull: p,
   now,
   open,
+  prefetch,
 }: {
   project: Project;
   pull: Pull;
   now: number;
   open: () => void;
+  prefetch: () => void;
 }) {
   const navigate = useNavigate();
+  const hoverTimer = useRef<number | null>(null);
+  function schedulePrefetch() {
+    if (hoverTimer.current !== null) return;
+    hoverTimer.current = window.setTimeout(() => {
+      hoverTimer.current = null;
+      prefetch();
+    }, 150);
+  }
+  function cancelPrefetch() {
+    if (hoverTimer.current !== null) {
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+  }
+  useEffect(() => cancelPrefetch, []);
   const state = p.merged ? "merged" : (p.state ?? "open");
   const Icon = {
     merged: GitMerge,
@@ -329,7 +526,13 @@ function PullRow({
       <Icon size={19} aria-hidden="true" />
       <div className="pull-main">
         <h2>
-          <button onClick={open}>
+          <button
+            onClick={open}
+            onPointerEnter={schedulePrefetch}
+            onPointerLeave={cancelPrefetch}
+            onFocus={schedulePrefetch}
+            onBlur={cancelPrefetch}
+          >
             <span>{p.title}</span>
             <ChevronRight size={15} className="pull-open-chevron" aria-hidden="true" />
           </button>

@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, type Project } from "./github";
+import { api, CACHE_GC_TIME, type Project } from "./github";
 
 export type Scope = { project: Project; cacheId: string; csrf: string };
 export type Attempt = {
@@ -148,11 +148,15 @@ export function useRead<T>(
   path: string,
   interval: number | false = 5000,
   revision?: string,
+  staleTime?: number,
 ) {
+  const freshFor =
+    staleTime ?? (interval === false ? 5 * 60_000 : Math.min(interval, 10_000));
   return useQuery({
     queryKey: [...prefix(scope), path, ...(revision ? [revision] : [])],
     queryFn: () => api<T>(path),
-    gcTime: 0,
+    staleTime: freshFor,
+    gcTime: CACHE_GC_TIME,
     retry: false,
     refetchInterval: interval,
   });

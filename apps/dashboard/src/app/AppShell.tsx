@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useSession, useProjects, api } from "../api/github";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, NavLink, Outlet, useSearchParams } from "react-router-dom";
@@ -42,11 +43,23 @@ export function AppShell() {
     },
   });
   const user = session.isSuccess ? session.data.login : undefined;
+  const cacheId =
+    user && !session.isError ? session.data?.cache_id : undefined;
+  const prevCacheId = useRef<string | undefined>(cacheId);
+  // Evict cached private queries immediately on logout, expiry, or account switch.
+  useEffect(() => {
+    const prev = prevCacheId.current;
+    prevCacheId.current = cacheId;
+    if (prev && prev !== cacheId) {
+      cache.removeQueries({
+        queryKey: ["private"],
+        predicate: (query) => query.queryKey[1] !== cacheId,
+      });
+    }
+  }, [cache, cacheId]);
   const locked = session.data?.configured && !user;
   const [params, setParams] = useSearchParams();
-  const projects = useProjects(
-    user && !session.isError ? session.data?.cache_id : undefined,
-  );
+  const projects = useProjects(cacheId);
   const repos =
     projects.isSuccess && user && !session.isError ? projects.data : [];
   const id = params.get("project");
