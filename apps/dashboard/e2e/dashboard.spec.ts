@@ -822,3 +822,92 @@ test("navigating across pages and pull requests reuses cached data without reloa
   ).toBeVisible();
   expect(counts["projects/5/pulls/132/detail?refresh=1"]).toBe(1);
 });
+
+test("pull request list filters by search text and CI status and preserves filters on back", async ({
+  page,
+}) => {
+  const now = Math.floor(Date.now() / 1000);
+  const sha = "e".repeat(40);
+  const pulls = [
+    {
+      number: 132,
+      title: "Translate uploaded signing videos",
+      author: "zahemen9900",
+      state: "open",
+      draft: false,
+      head_sha: sha,
+      base_sha: "b".repeat(40),
+      ref: "claude/long-signing-videos",
+      fork: false,
+      simulated_lanes: [],
+      runs: [
+        {
+          id: 1,
+          workflow: "CI",
+          sha,
+          created: now - 300,
+          completed: now - 100,
+          states: [{ status: "completed", conclusion: "success", runnable: true }],
+        },
+      ],
+    },
+    {
+      number: 128,
+      title: "Exp 13 multiview pipeline",
+      author: "zahemen9900",
+      state: "open",
+      draft: false,
+      head_sha: sha,
+      base_sha: "b".repeat(40),
+      ref: "codex/exp13-pipeline",
+      fork: false,
+      simulated_lanes: [],
+      runs: [
+        {
+          id: 2,
+          workflow: "CI",
+          sha,
+          created: now - 200,
+          completed: now - 50,
+          states: [{ status: "completed", conclusion: "failure", runnable: true }],
+        },
+      ],
+    },
+  ];
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname.slice(8);
+    if (path === "session")
+      return route.fulfill({
+        json: { configured: true, login: "zahemen9900", cache_id: "z", csrf: "x" },
+      });
+    if (path === "projects")
+      return route.fulfill({
+        json: [{ id: 5, name: "acme/app", active: true, has_runs: true, role: "administrator" }],
+      });
+    if (path === "projects/5/pulls") return route.fulfill({ json: pulls });
+    if (path === "projects/5/pulls/128/detail")
+      return route.fulfill({ status: 404 });
+    return route.fulfill({ json: [] });
+  });
+
+  await page.goto("/pulls?project=5");
+  await expect(page.getByText("Translate uploaded signing videos")).toBeVisible();
+  await expect(page.getByText("Exp 13 multiview pipeline")).toBeVisible();
+
+  // Filter by CI status -> Failing
+  await page.getByRole("button", { name: /Failing/ }).click();
+  await expect(page.getByText("Exp 13 multiview pipeline")).toBeVisible();
+  await expect(page.getByText("Translate uploaded signing videos")).toHaveCount(0);
+
+  // Open PR #128 and go Back -> filter is preserved.
+  await page.getByRole("button", { name: "Exp 13 multiview pipeline" }).click();
+  await expect(page.getByRole("heading", { name: /Exp 13 multiview pipeline/ })).toBeVisible();
+  await page.getByRole("button", { name: "Pull requests" }).click();
+  await expect(page.getByRole("button", { name: /Failing/ })).toHaveAttribute("aria-pressed", "true");
+
+  // Search by branch prefix -> claude/
+  await page.getByRole("button", { name: "Any CI" }).click();
+  await page.getByLabel("Filter pull requests").fill("claude/");
+  await expect(page.getByText("Translate uploaded signing videos")).toBeVisible();
+  await expect(page.getByText("Exp 13 multiview pipeline")).toHaveCount(0);
+});

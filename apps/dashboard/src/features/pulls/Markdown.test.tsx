@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import { Markdown } from "./Markdown";
 import { countTasks } from "./diff";
 
@@ -110,6 +111,34 @@ describe("Markdown", () => {
     expect(container.querySelector("details")).toBeNull();
     expect(container.querySelector("pre")?.textContent).toContain("<!-- keep comment -->");
     expect(container.querySelector("pre")?.textContent).toContain("<details>");
+  });
+
+  it("adds a one-click copy button and syntax highlighting to fenced code and suggestion blocks", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const body = [
+      "```ts",
+      "const retries = 3;",
+      "```",
+      "",
+      "```suggestion",
+      "const retries = 5;",
+      "```",
+    ].join("\n");
+    const { container } = render(<Markdown text={body} />);
+    expect(container.querySelector(".tok-keyword")?.textContent).toBe("const");
+    expect(container.querySelector(".tok-number")?.textContent).toBe("3");
+
+    const buttons = screen.getAllByRole("button", { name: "Copy code" });
+    expect(buttons).toHaveLength(2);
+    await user.click(buttons[0]);
+    expect(writeText).toHaveBeenCalledWith("const retries = 3;");
+    await user.click(buttons[1]);
+    expect(writeText).toHaveBeenCalledWith("const retries = 5;");
   });
 
   it("never executes or injects unsafe HTML, scripts, iframes, or javascript links", () => {

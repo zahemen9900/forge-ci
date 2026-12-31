@@ -1,5 +1,6 @@
-import { Fragment, type ReactNode } from "react";
-import { CheckSquare, Square } from "lucide-react";
+import { Fragment, useState, type ReactNode } from "react";
+import { Check, CheckSquare, Copy, Square } from "lucide-react";
+import { detectLang, tokenizeLine } from "./highlight";
 
 const SAFE_LINK = /^https?:\/\/[^\s<>"]+$/;
 const TABLE_SEP = /^\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/;
@@ -474,6 +475,51 @@ function renderHeading(level: number, content: ReactNode[], key: number) {
   return <h6 key={key}>{content}</h6>;
 }
 
+function CopyCodeButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  function copy() {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+  return (
+    <button
+      type="button"
+      className="md-copy-btn"
+      onClick={copy}
+      aria-label={copied ? "Copied code" : "Copy code"}
+      title="Copy code"
+    >
+      {copied ? <Check size={13} /> : <Copy size={13} />}
+      <span>{copied ? "Copied" : "Copy"}</span>
+    </button>
+  );
+}
+
+function HighlightedCode({ text, lang }: { text: string; lang: string }) {
+  const detected = detectLang(lang);
+  if (!detected) return <code>{text}</code>;
+  const lines = text.split("\n");
+  return (
+    <code>
+      {lines.map((line, lIdx) => (
+        <Fragment key={lIdx}>
+          {lIdx > 0 && "\n"}
+          {tokenizeLine(line, detected).map((tok, tIdx) =>
+            tok.kind === "plain" ? (
+              <Fragment key={tIdx}>{tok.text}</Fragment>
+            ) : (
+              <span key={tIdx} className={"tok-" + tok.kind}>
+                {tok.text}
+              </span>
+            ),
+          )}
+        </Fragment>
+      ))}
+    </code>
+  );
+}
+
 function parseBlocks(lines: string[], depth = 0): ReactNode[] {
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -499,21 +545,28 @@ function parseBlocks(lines: string[], depth = 0): ReactNode[] {
         i++;
       }
       if (i < lines.length) i++;
+      const rawCode = body.join("\n");
       if (lang === "suggestion") {
         blocks.push(
           <div className="md-suggestion" key={key++}>
-            <div className="md-suggestion-head">Suggested change</div>
+            <div className="md-suggestion-head">
+              <span>Suggested change</span>
+              <CopyCodeButton text={rawCode} />
+            </div>
             <pre>
-              <code>{body.join("\n")}</code>
+              <code>{rawCode}</code>
             </pre>
           </div>,
         );
       } else {
         blocks.push(
           <div className="md-code" key={key++}>
-            {lang && <span className="md-code-lang">{lang}</span>}
+            <div className="md-code-head">
+              <span className="md-code-lang">{lang || "text"}</span>
+              <CopyCodeButton text={rawCode} />
+            </div>
             <pre>
-              <code>{body.join("\n")}</code>
+              <HighlightedCode text={rawCode} lang={lang} />
             </pre>
           </div>,
         );
