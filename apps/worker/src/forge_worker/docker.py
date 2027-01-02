@@ -297,8 +297,8 @@ class Docker:
             free = limits.storage(root)
             while limits.low(free) and self.drop_cache():
                 free = limits.storage(root)
-            if limits.low(free) or limits.pressure():
-                return "pressure", free
+            if squeezed := limits.pressure(full=limits.low(free)):
+                return squeezed, free
             if self.reservation is None:
                 reserve = tempfile.TemporaryFile(dir=limits.STORE)
                 try:

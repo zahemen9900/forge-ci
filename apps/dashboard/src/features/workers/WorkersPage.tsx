@@ -11,6 +11,7 @@ import {
   bytes,
   day,
   jobStatus,
+  reasonName,
   statusName,
   terminal,
   type ActionsJob,
@@ -290,7 +291,7 @@ function Workers(scope: Scope) {
                       ? "Offline"
                       : shown.ready
                         ? "Ready"
-                        : shown.reason?.replaceAll("_", " ") || "Not ready"}
+                        : reasonName(shown.reason)}
                 </div>
                 <div>
                   <small>Capabilities</small>

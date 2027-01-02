@@ -420,7 +420,9 @@ def test_worker_access_pressure_and_pause(forge):
     forge.fake.add(1)
     poll(forge)
     assert post(forge, "/poll", READY, token="y" * 50).status_code == 401
-    assert grant(forge, ready=False, reason="pressure") is None
+    # Older workers say "pressure" for each of the others.
+    for reason in ("memory", "disk", "busy", "pressure"):
+        assert grant(forge, ready=False, reason=reason) is None
     headers = login(forge)
     shared = forge.get("/api/v1/workers?project_id=11").json()
     assert shared[0]["id"] == "vps" and shared[0]["online"]

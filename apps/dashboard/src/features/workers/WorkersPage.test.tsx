@@ -136,3 +136,12 @@ it("does not mention a preference for a single server", async () => {
   expect(screen.queryByText(/goes first/)).toBeNull();
   expect(screen.queryByText(/Preferred/)).toBeNull();
 });
+
+it.each([
+  ["busy", "Waiting, the processor is busy"],
+  ["memory", "Waiting, memory is low"],
+  ["pressure", "Waiting, the server is busy or low on memory or disk"],
+])("says why a server waits: %s", async (reason, text) => {
+  await show({ cache: 0 }, [{ ...worker, ready: false, reason }]);
+  expect(screen.getByText(text)).toBeVisible();
+});

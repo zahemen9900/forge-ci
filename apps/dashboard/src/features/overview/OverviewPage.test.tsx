@@ -11,7 +11,7 @@ it("shows real worker and job state after sign-in", async () => {
     ["/projects/5/actions", { enabled: true, runs_on: ["forge"], jobs: [] }],
     [
       "/workers?project_id=5",
-      [{ id: "vps", online: true, ready: false, reason: "pressure" }],
+      [{ id: "vps", online: true, ready: false, reason: "busy" }],
     ],
     [
       "/storage?project_id=5",
@@ -34,7 +34,9 @@ it("shows real worker and job state after sign-in", async () => {
       </QueryClientProvider>
     </MemoryRouter>,
   );
-  expect(await screen.findByText("vps: pressure")).toBeVisible();
+  expect(
+    await screen.findByText("vps: waiting, the processor is busy"),
+  ).toBeVisible();
   expect(await screen.findByText("runs-on: [forge]")).toBeVisible();
   // Network use is not storage.
   expect(await screen.findByText("3 KiB used")).toBeVisible();

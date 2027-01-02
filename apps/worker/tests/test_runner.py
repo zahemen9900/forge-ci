@@ -81,15 +81,25 @@ def test_result(output: bytes, code: int, status: str) -> None:
     assert calls[-1] == (f"/internal/v1/runners/{'a' * 32}/finish", {"status": status})
 
 
-def test_no_work_and_pressure() -> None:
-    host = Host(reason="pressure")
+@pytest.mark.parametrize("reason", ["memory", "disk", "busy"])
+def test_no_work_and_pressure(reason: str) -> None:
+    host = Host(reason=reason)
     calls = run(host, None)
     assert calls[0][1]["ready"] is False and not host.started and len(calls) == 1
 
 
-@pytest.mark.parametrize("reason", ["ready", "containment"])
+@pytest.mark.parametrize(
+    ("reason", "status"),
+    [
+        ("ready", "Ready"),
+        ("containment", "Stopped"),
+        ("memory", "Paused: memory is low"),
+        ("disk", "Paused: disk space is low"),
+        ("busy", "Paused: other programs"),
+    ],
+)
 def test_systemd_sees_the_real_state(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str, status: str
 ) -> None:
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
         server.bind(str(tmp_path / "notify"))
@@ -97,7 +107,7 @@ def test_systemd_sees_the_real_state(
         monkeypatch.setenv("NOTIFY_SOCKET", str(tmp_path / "notify"))
         run(Host(reason=reason), None)
         message = server.recv(200).decode()
-    assert message.startswith("READY=1\nSTATUS=" + ("Ready" if reason == "ready" else "Stopped"))
+    assert message.startswith("READY=1\nSTATUS=" + status)
 
 
 def test_configuration_is_not_an_argument() -> None:
@@ -274,16 +284,31 @@ def test_budget_caps_daemon_reserve_and_aggregate_allows_cpus_minus_one(
         limits.aggregate(tmp_path)
 
 
-@pytest.mark.parametrize(("available", "busy"), [(9000, False), (4000, True)])
+@pytest.mark.parametrize(
+    ("available", "reserve", "load", "reason"),
+    [
+        (9000, 0, 0, ""),
+        (4000, 0, 0, "memory"),
+        (9000, 1 << 40, 0, "disk"),
+        (9000, 0, 10_000, "busy"),
+    ],
+)
 def test_pressure_scales_with_host(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, available: int, busy: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    available: int,
+    reserve: int,
+    load: int,
+    reason: str,
 ) -> None:
     (tmp_path / "memory.stat").write_text("anon 0\nfile 5")
     (tmp_path / "memory.max").write_text(str(4 << 30))
     monkeypatch.setattr(limits, "meminfo", {"MemAvailable": available, "MemTotal": 16000}.get)
-    monkeypatch.setattr(limits, "disk_reserve", lambda total: 0)
-    monkeypatch.setattr(limits.os, "getloadavg", lambda: (0, 0, 0))
-    assert limits.pressure(tmp_path) is busy
+    monkeypatch.setattr(limits, "disk_reserve", lambda total: reserve)
+    monkeypatch.setattr(limits.os, "getloadavg", lambda: (load, 0, 0))
+    assert limits.pressure(tmp_path) == reason
+    # A full runner disk comes after memory and before a busy processor.
+    assert limits.pressure(tmp_path, full=True) == ("memory" if reason == "memory" else "disk")
 
 
 def test_small_host_can_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

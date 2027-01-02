@@ -18,7 +18,9 @@ GRACE = 60.0
 RESULT = re.compile(r"completed with result: (\w+)")
 STATES = {
     "ready": "Ready for jobs",
-    "pressure": "Paused: memory or disk is low",
+    "memory": "Paused: memory is low",
+    "disk": "Paused: disk space is low",
+    "busy": "Paused: other programs keep the processor busy",
     "containment": "Stopped: a safety check failed",
     "runtime": "Stopped: Docker is not responding",
 }
@@ -70,7 +72,7 @@ class Runner:
         tell(reason)
         if grant is None:
             # Idle, so nothing competes for the disk. Docker is not checked in other states.
-            if reason in ("ready", "pressure"):
+            if reason in ("ready", "memory", "disk", "busy"):
                 self.host.usage.measure()
             self.host.usage.report(self.client)
             return False
