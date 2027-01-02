@@ -126,8 +126,11 @@ def disk_reserve(total: int) -> int:
     return int(os.environ.get("FORGE_WORKER_DISK_RESERVE_MB") or max(5120, total // 10))
 
 
-def pressure(group: Path = SLICE) -> str:
-    """What a job that uses its full budget would squeeze. Empty if there is room."""
+def pressure(group: Path = SLICE, full: bool = False) -> str:
+    """What a job that uses its full budget would squeeze. Empty if there is room.
+
+    `full` says that the runner disk, which is apart from the host's, is low.
+    """
     anon = next(
         int(line.split()[1])
         for line in read(group / "memory.stat").splitlines()
@@ -137,7 +140,9 @@ def pressure(group: Path = SLICE) -> str:
     host = os.statvfs("/")
     if meminfo("MemAvailable") < unused + max(512, meminfo("MemTotal") // 10):
         return "memory"
-    if host.f_bavail * host.f_frsize // MB < disk_reserve(host.f_blocks * host.f_frsize // MB):
+    if full or host.f_bavail * host.f_frsize // MB < disk_reserve(
+        host.f_blocks * host.f_frsize // MB
+    ):
         return "disk"
     return "busy" if os.getloadavg()[0] > (os.cpu_count() or 1) else ""
 

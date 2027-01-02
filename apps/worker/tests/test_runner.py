@@ -307,6 +307,8 @@ def test_pressure_scales_with_host(
     monkeypatch.setattr(limits, "disk_reserve", lambda total: reserve)
     monkeypatch.setattr(limits.os, "getloadavg", lambda: (load, 0, 0))
     assert limits.pressure(tmp_path) == reason
+    # A full runner disk comes after memory and before a busy processor.
+    assert limits.pressure(tmp_path, full=True) == ("memory" if reason == "memory" else "disk")
 
 
 def test_small_host_can_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
