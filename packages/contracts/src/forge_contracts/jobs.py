@@ -170,7 +170,8 @@ class Registration(Contract):
     capabilities: list[Id] = Field(max_length=32)
     ready: bool
     free_mb: int = Field(ge=0, lt=2**63)
-    reason: Literal["ok", "ready", "pressure", "containment", "runtime"]
+    # Workers up to 0.1.10 say "pressure" for memory, disk and busy.
+    reason: Literal["ok", "ready", "memory", "disk", "busy", "pressure", "containment", "runtime"]
 
 
 class RunnerGrant(Contract):

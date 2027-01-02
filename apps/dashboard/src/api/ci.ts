@@ -38,6 +38,17 @@ export type Artifact = {
   sha256: string;
   junit: { tests: number; failures: number } | null;
 };
+const reasons: Record<string, string> = {
+  memory: "Waiting, memory is low",
+  disk: "Waiting, disk space is low",
+  busy: "Waiting, the processor is busy",
+  // An older worker does not say which.
+  pressure: "Waiting, the server is busy or low on memory or disk",
+};
+/** Why a server that is online takes no jobs. */
+export const reasonName = (reason?: string) =>
+  reasons[reason ?? ""] ?? (reason?.replaceAll("_", " ") || "Not ready");
+
 export type Worker = {
   id: string;
   mode: string;

@@ -12,6 +12,7 @@ import { Link } from "react-router-dom";
 import { ProjectPage } from "../../components/ProjectPage";
 import {
   bytes,
+  reasonName,
   useRead,
   type ActionsView,
   type Scope,
@@ -65,7 +66,7 @@ function Live(scope: Scope) {
                         ? w.mode
                         : w.ready
                           ? "ready"
-                          : w.reason}
+                          : reasonName(w.reason).toLowerCase()}
                   </span>
                 ))
               : workers.data

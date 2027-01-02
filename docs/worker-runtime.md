@@ -15,7 +15,10 @@ The worker runs as `forge-runner` with its own rootless Docker daemon and takes 
 | Code | Meaning |
 |---|---|
 | ready | The worker can take a job. The container is still checked before each job starts. |
-| pressure | Memory or disk is low, or the host is busy. Jobs wait. |
+| memory | Memory is low. Jobs wait. |
+| disk | Disk space is low. Jobs wait. |
+| busy | Other programs keep the processor busy. Jobs wait. |
+| pressure | One of the three above, from a worker up to version 0.1.10 |
 | containment | A limit, mount, account or firewall rule is missing. Jobs do not start. |
 | runtime | A Docker operation failed or timed out |
 

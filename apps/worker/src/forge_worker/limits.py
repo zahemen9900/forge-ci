@@ -126,8 +126,8 @@ def disk_reserve(total: int) -> int:
     return int(os.environ.get("FORGE_WORKER_DISK_RESERVE_MB") or max(5120, total // 10))
 
 
-def pressure(group: Path = SLICE) -> bool:
-    """Would a job that uses its full budget squeeze the other services?"""
+def pressure(group: Path = SLICE) -> str:
+    """What a job that uses its full budget would squeeze. Empty if there is room."""
     anon = next(
         int(line.split()[1])
         for line in read(group / "memory.stat").splitlines()
@@ -135,11 +135,11 @@ def pressure(group: Path = SLICE) -> bool:
     )
     unused = max(0, int(read(group / "memory.max")) - anon) // MB
     host = os.statvfs("/")
-    return (
-        meminfo("MemAvailable") < unused + max(512, meminfo("MemTotal") // 10)
-        or host.f_bavail * host.f_frsize // MB < disk_reserve(host.f_blocks * host.f_frsize // MB)
-        or os.getloadavg()[0] > (os.cpu_count() or 1)
-    )
+    if meminfo("MemAvailable") < unused + max(512, meminfo("MemTotal") // 10):
+        return "memory"
+    if host.f_bavail * host.f_frsize // MB < disk_reserve(host.f_blocks * host.f_frsize // MB):
+        return "disk"
+    return "busy" if os.getloadavg()[0] > (os.cpu_count() or 1) else ""
 
 
 def verify_scope(pid: int, container: str, cpu: float, memory: int, pids: int) -> dict[str, str]:
