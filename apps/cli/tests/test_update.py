@@ -302,3 +302,63 @@ def test_the_question_runs_in_a_real_shell(monkeypatch, tmp_path):
     command("ls", "echo /opt/x/site-packages/forge_ci-0.1.3.dist-info")
     command("systemctl", "echo active; echo active")
     assert update.installed(MAIN, True) == ("0.1.3", True)
+
+
+@pytest.fixture
+def snapshot(fleet, monkeypatch):
+    """The main VPS runs the new version and still has a snapshot of the one before."""
+    fleet.versions = {"me@main": NEW, "me@extra": "0.1.0"}
+    fleet.earlier = f"from={NEW}\nto=0.1.0\ntaken=1700000000\n"
+
+    def sudo(server, *words, data=b""):
+        assert server.target == "me@main" and words == ("bash", "-s", "--", "earlier")
+        assert data.startswith(b"#!")
+        return fleet.earlier
+
+    def send(server, options):
+        fleet.sent.append((server.target, options))
+        if server.target not in fleet.busy:
+            fleet.versions[server.target] = "0.1.0"
+
+    monkeypatch.setattr(Server, "sudo", sudo)
+    monkeypatch.setattr(cli, "send", send)
+    monkeypatch.setattr(update, "computer", lambda: pytest.fail("this computer stays as it is"))
+    return fleet
+
+
+def test_undo_returns_the_main_vps_to_the_version_before(snapshot, monkeypatch, capsys):
+    forge(monkeypatch, "--undo", "--yes")
+    assert snapshot.sent == [("me@main", ["--undo"])]
+    out = capsys.readouterr().out
+    assert "0.1.0" in out and "2023" in out
+
+
+def test_undo_asks_first(snapshot, monkeypatch):
+    with pytest.raises(SystemExit, match="Nothing was changed"):
+        forge(monkeypatch, "--undo")
+    assert not snapshot.sent
+
+
+def test_undo_without_a_snapshot_changes_nothing(snapshot, monkeypatch):
+    snapshot.earlier = f"from={NEW}\nto=\n"
+    with pytest.raises(SystemExit, match="no snapshot"):
+        forge(monkeypatch, "--undo", "--yes")
+    assert not snapshot.sent
+
+
+def test_undo_never_leaves_a_worker_ahead_of_the_main_vps(snapshot, monkeypatch, capsys):
+    snapshot.versions["me@extra"] = NEW
+    with pytest.raises(SystemExit, match="forge workers remove vps-2"):
+        forge(monkeypatch, "--undo", "--yes")
+    assert not snapshot.sent
+    # A worker that is gone must not stand in the way.
+    snapshot.versions["me@extra"] = None
+    forge(monkeypatch, "--undo", "--yes")
+    assert snapshot.sent
+    assert "vps-2" in capsys.readouterr().out
+
+
+def test_undo_notices_when_the_version_did_not_change(snapshot, monkeypatch):
+    snapshot.busy = {"me@main"}
+    with pytest.raises(SystemExit, match=f"still runs {NEW}"):
+        forge(monkeypatch, "--undo", "--yes")

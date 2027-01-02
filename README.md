@@ -35,6 +35,14 @@ forge update
 
 It upgrades the command with uv, then brings your VPS and any [extra workers](#add-another-vps) to the same version. It keeps your limits, skips servers that are up to date and asks before it stops a running job. Version 0.1.3 and older do not have it yet, so run `uv tool upgrade forge-ci` once first.
 
+Before each update, your main VPS saves a snapshot of the program, its data and its settings. If the update fails, go back with:
+
+```sh
+forge update --undo
+```
+
+Snapshots stay on the VPS, so they do not help if you lose it. Read about [what a snapshot holds](https://github.com/zahemen9900/forge-ci/blob/main/docs/architecture.md#snapshots).
+
 ## Set it up
 
 ```sh
@@ -100,7 +108,7 @@ Every command explains its options with `--help`.
 | `forge open` | Open the dashboard. `--no-browser` only prints the sign-in link, and `--local-port` picks the port. |
 | `forge close` | Stop the dashboard on your computer. CI keeps running. |
 | `forge status` | Show services and recent messages |
-| `forge update` | Update the command, your VPS and extra workers. `--servers-only` keeps the version on your computer. |
+| `forge update` | Update the command, your VPS and extra workers. `--servers-only` keeps the version on your computer. `--undo` returns your main VPS to the version before. |
 | `forge setup` | Go through setup again to change limits or use another VPS |
 | `forge github` | Pick a personal account or organization on GitHub and select repositories |
 | `forge repos` | Refresh the list after you change the app's repositories on GitHub. `--all` shows every name. |

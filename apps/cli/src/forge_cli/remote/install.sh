@@ -16,6 +16,7 @@ ETC=/etc/forge-ci
 DATA=/var/lib/forge-ci
 STORE=/var/lib/forge-ci-worker
 TUNNEL=/var/lib/forge-ci-tunnel
+SNAPSHOTS=/var/lib/forge-ci-snapshots
 SSHD_CONF=/etc/ssh/sshd_config.d/00-forge-ci.conf
 IMAGE=/var/lib/forge-ci-worker.img
 UNITS=/etc/systemd/system
@@ -119,6 +120,122 @@ check() {
     disk_free_mb "$FREE" installed "$INSTALLED" role "$HAS" budget_memory_mb "$MEMORY" budget_cpus "$CPU" \
     budget_disk_gb "$STORE_GB" disk_reserve_mb "$RESERVE"
   problems | sed 's/^/problem=/'
+}
+
+current() {
+  local found=""
+  for found in "$OPT"/venv/lib/python*/site-packages/forge_ci-*.dist-info; do :; done
+  [ -e "$found" ] || return 0
+  found=${found##*/forge_ci-}
+  echo "${found%.dist-info}"
+}
+
+free_mb() { df -Pm "$1" | awk 'NR==2{print $4}'; }
+
+# Leave 1 GiB, so a copy never fills the disk that other services use.
+room() {
+  local need
+  # An interrupted undo can leave a folder out for a moment.
+  need=$(($({ du -smc "$@" 2>/dev/null || true; } | awk 'END{print $1}') + 1024))
+  (($(free_mb "$SNAPSHOTS") >= need)) ||
+    die "Not enough free disk to copy the data: $need MiB are needed. Nothing was changed."
+}
+
+# The API account can change its folder. Root would follow a link that was planted there.
+in_data() { (cd "$DATA" && runuser -u "$API_USER" -- "$@"); }
+
+# SQLite's own copy is complete while the API keeps writing.
+copy_database() {
+  in_data "$OPT/venv/bin/python" -I -c '
+import shutil, sqlite3, sys, tempfile
+with tempfile.TemporaryDirectory(dir=".", prefix=".snapshot-") as folder:
+    source = sqlite3.connect("file:forge-ci.db?mode=rw", uri=True, timeout=30)
+    copy = sqlite3.connect(folder + "/copy.db")
+    source.backup(copy)
+    source.close()
+    healthy = copy.execute("PRAGMA quick_check").fetchone() == ("ok",)
+    copy.close()
+    if not healthy:
+        sys.exit("The database is damaged.")
+    with open(folder + "/copy.db", "rb") as file:
+        shutil.copyfileobj(file, sys.stdout.buffer)
+'
+}
+
+# An older version cannot read a database that a newer one has changed. So a snapshot also
+# holds the program, and going back needs no download. Two files keep track:
+# - pending names the version to go back to until an installation finishes. It is empty if
+#   there is none.
+# - undoing says how far undo got: "files" or "start".
+no_snapshot() {
+  rm -rf -- "${SNAPSHOTS:?}/new"
+  die "$1 Nothing was changed."
+}
+
+snapshot() {
+  [ "$ROLE" = main ] || return 0
+  local version work=$SNAPSHOTS/new name kept=0
+  if grep -qs files "$SNAPSHOTS/undoing"; then
+    die "Going back to the version before did not finish. Run this first: forge update --undo"
+  fi
+  rm -f -- "${SNAPSHOTS:?}/undoing"
+  if [ -e "$SNAPSHOTS/pending" ]; then
+    # What runs now was never finished, so it must not replace the snapshot that works.
+    version=$(cat "$SNAPSHOTS/pending")
+    [ -z "$version" ] || say "Keeping the snapshot of $version, because the last update did not finish"
+    return 0
+  fi
+  install -d -m 700 "$SNAPSHOTS"
+  version=$(current)
+  [ -e "$DATA/forge-ci.db" ] || version=""
+  if [ -n "$version" ]; then
+    say "Saving a snapshot of $version"
+    room "$OPT/venv" "$ETC" "$DATA"
+    rm -rf -- "${SNAPSHOTS:?}/new"
+    install -d -m 700 "$work" "$work/units"
+    copy_database >"$work/forge-ci.db" || no_snapshot "The database could not be copied."
+    # Wait for a forge github or forge repos that is saving its settings.
+    flock -w 60 "$ETC/.github.lock" cp -a "$ETC" "$work/etc" &&
+      cp -a "$OPT/venv" "$OPT/image" "$OPT/install.sh" "$work/" &&
+      cp -a "$UNITS"/forge-ci-*.service "$UNITS"/forge-ci-*.timer "$UNITS/forgeci.slice" "$work/units/" ||
+      no_snapshot "The snapshot could not be saved."
+    rm -rf -- "${SNAPSHOTS:?}/$version"
+    mv "$work" "$SNAPSHOTS/$version"
+    for name in $(ls -t "$SNAPSHOTS"); do
+      [[ $name =~ ^[0-9] ]] || continue
+      kept=$((kept + 1))
+      ((kept <= 3)) || rm -rf -- "${SNAPSHOTS:?}/${name:?}"
+    done
+  fi
+  echo "$version" >"$SNAPSHOTS/pending"
+}
+
+finished() { rm -f -- "${SNAPSHOTS:?}/pending" "${SNAPSHOTS:?}/undoing"; }
+
+# The version that undo returns to. A finished installation goes back to an older one.
+target() {
+  local now name
+  if [ -e "$SNAPSHOTS/pending" ]; then
+    cat "$SNAPSHOTS/pending"
+    return
+  fi
+  now=$(current)
+  for name in $(ls -t "$SNAPSHOTS" 2>/dev/null); do
+    [[ $name =~ ^[0-9] ]] && [ "$name" != "$now" ] || continue
+    if printf '%s\n' "$name" "$now" | sort -V -C; then
+      echo "$name"
+      return
+    fi
+  done
+}
+
+earlier() {
+  local version
+  version=$(target)
+  [ -d "$SNAPSHOTS/${version:-none}" ] || version=""
+  echo "from=$(current)"
+  echo "to=$version"
+  [ -z "$version" ] || echo "taken=$(stat -c %Y "$SNAPSHOTS/$version")"
 }
 
 have() { dpkg-query -W -f '${Status}' "$1" 2>/dev/null | grep -q 'ok installed'; }
@@ -618,6 +735,77 @@ as_api() {
     "$OPT/venv/bin/python" -m forge_ci.admin "$@")
 }
 
+# Every step can run again, so an interrupted undo continues with the same command.
+undo() {
+  local version from
+  version=$(target)
+  from=$SNAPSHOTS/$version
+  [ -n "$version" ] && [ -d "$from" ] || die "There is no snapshot to go back to."
+  [ -e "$SNAPSHOTS/undoing" ] || [ -e "$UNITS/forge-ci-api.service" ] ||
+    die "Forge CI is not installed here."
+  if ! grep -qs start "$SNAPSHOTS/undoing"; then
+    room "$from" "$ETC" "$DATA"
+    say "Stopping Forge CI"
+    systemctl stop forge-ci-image.timer forge-ci-image.service 2>/dev/null || true
+    systemctl stop forge-ci-worker.service 2>/dev/null || true
+    systemctl stop forge-ci-api.service 2>/dev/null || true
+    if [ ! -e "$SNAPSHOTS/undoing" ]; then
+      set_aside
+      echo "$version" >"$SNAPSHOTS/pending"
+      echo files >"$SNAPSHOTS/undoing"
+    fi
+    say "Going back to $version"
+    restore "$from"
+    echo start >"$SNAPSHOTS/undoing"
+  fi
+  start
+  finished
+  # The runner image belongs to a version too. Jobs can use the current one until it is built.
+  systemctl start --no-block forge-ci-image.service || true
+  echo "Forge CI $version runs again. The data from before is in $SNAPSHOTS/undone."
+}
+
+set_aside() {
+  local file work=$SNAPSHOTS/undone.new
+  say "Keeping a copy of the data from now"
+  rm -rf -- "${SNAPSHOTS:?}/undone.new"
+  install -d -m 700 "$work"
+  for file in forge-ci.db forge-ci.db-wal; do
+    [ ! -e "$DATA/$file" ] || in_data cat "$file" >"$work/$file"
+  done
+  cp -a "$ETC" "$work/etc"
+  rm -rf -- "${SNAPSHOTS:?}/undone"
+  mv "$work" "$SNAPSHOTS/undone"
+}
+
+restore() {
+  local from=$1 conf
+  for conf in "$ETC"/tunnels/*.conf; do
+    [ ! -e "$conf" ] ||
+      systemctl disable -q --now "forge-ci-tunnel@$(basename "$conf" .conf).service" 2>/dev/null || true
+  done
+  rm -rf -- "${ETC:?}.new" "${OPT:?}/venv.new"
+  cp -a "$from/etc" "$ETC.new"
+  cp -a "$from/venv" "$OPT/venv.new"
+  rm -rf -- "${ETC:?}"
+  mv "$ETC.new" "$ETC"
+  rm -rf -- "${OPT:?}/venv"
+  mv "$OPT/venv.new" "$OPT/venv"
+  cp -a "$from/image/." "$OPT/image/"
+  cp -a "$from/install.sh" "$OPT/install.sh"
+  rm -f -- "${UNITS:?}"/forge-ci-*.service "${UNITS:?}"/forge-ci-*.timer
+  cp -a "$from/units/." "$UNITS/"
+  # Leftover -wal and -shm files belong to the newer database and would damage this one.
+  in_data sh -c 'umask 077 && cat >forge-ci.db.new && rm -f forge-ci.db-wal forge-ci.db-shm &&
+    mv -f forge-ci.db.new forge-ci.db' <"$from/forge-ci.db"
+  systemctl daemon-reload
+  systemctl restart forge-ci-firewall.service
+  for conf in "$ETC"/tunnels/*.conf; do
+    [ ! -e "$conf" ] ||
+      systemctl enable -q --now --no-block "forge-ci-tunnel@$(basename "$conf" .conf).service" || true
+  done
+}
+
 named() { [[ ${1:-} =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || die "Use lowercase letters, digits and dashes for the name."; }
 
 # The main server connects to its workers, so it never accepts a new login itself.
@@ -794,7 +982,7 @@ admin() {
 # halfway, and connecting again shows the same installation.
 detach() {
   root
-  local lines=+1
+  local lines=+1 action=install back
   if [ "$(systemctl show -P SubState "$JOB")" = running ]; then
     echo "An installation is already running. Showing its progress."
     lines=20
@@ -803,20 +991,26 @@ detach() {
       die "The VPS restarted during installation. Run forge connect again."
     lines=5
   else
+    if [ "${1:-}" = --undo ]; then
+      action=undo
+      shift
+    fi
     systemctl stop "$JOB" 2>/dev/null || true
     systemctl reset-failed "$JOB" 2>/dev/null || true
     : >"$LOG"
     # RemainAfterExit keeps the result readable for a later connection.
     systemd-run -q --unit="$JOB" -p RemainAfterExit=yes -p StandardOutput="append:$LOG" \
-      -p StandardError="append:$LOG" /bin/bash "$HERE/install.sh" install "$@"
+      -p StandardError="append:$LOG" /bin/bash "$HERE/install.sh" "$action" "$@"
   fi
   tail -n "$lines" -f "$LOG" &
   local viewer=$!
   while [ "$(systemctl show -P SubState "$JOB")" = running ]; do sleep 1; done
   sleep 1
   kill "$viewer" 2>/dev/null || true
-  [ "$(systemctl show -P Result "$JOB")" = success ] ||
-    die "Installation stopped. The full log is in $LOG on the VPS."
+  [ "$(systemctl show -P Result "$JOB")" != success ] || return 0
+  back=$(cat "$SNAPSHOTS/pending" 2>/dev/null) || back=""
+  die "Installation stopped. The full log is in $LOG on the VPS.${back:+
+To go back to $back and its data, run: forge update --undo}"
 }
 
 root() { [ "$(id -u)" = 0 ] || die "Run this step with sudo."; }
@@ -868,7 +1062,7 @@ uninstall() {
     printf '%s\n' "Docker packages stay installed, and their root service stays off. To use it:" \
       "  systemctl unmask docker.service docker.socket containerd.service"
   if [ "${PURGE:-no}" = yes ]; then
-    rm -rf -- /var/lib/forge-ci /etc/forge-ci
+    rm -rf -- /var/lib/forge-ci /etc/forge-ci /var/lib/forge-ci-snapshots
     userdel forge-ci 2>/dev/null || true
     rm -f -- /var/log/forge-ci-install.log
     echo "Removed all history and credentials."
@@ -910,6 +1104,8 @@ case $action in
     facts
     found=$(problems)
     [ -z "$found" ] || die "$found"
+    # First, so that it holds what the steps below replace.
+    snapshot
     packages
     accounts
     storage
@@ -919,7 +1115,10 @@ case $action in
     application
     image
     start
+    finished
     ;;
+  earlier) root && earlier ;;
+  undo) root && undo ;;
   join) join ;;
   image) root && image ;;
   uninstall) uninstall ;;

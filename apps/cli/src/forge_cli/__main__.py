@@ -199,7 +199,8 @@ def install(server: Server, script: str, options: list[str]) -> None:
         with ui.Progress() as progress:
             follow(server, script, options, progress.line)
     except KeyboardInterrupt:
-        raise Stopped("Stopped watching. The VPS keeps installing. Run: forge setup") from None
+        again = "forge update --undo" if "--undo" in options else "forge setup"
+        raise Stopped(f"Stopped watching. The VPS keeps working. Run: {again}") from None
 
 
 def follow(
@@ -652,6 +653,9 @@ def upgrade_workers(args: argparse.Namespace) -> None:
 
 def update(args: argparse.Namespace) -> None:
     """Update this computer, then the main VPS, then the extra workers."""
+    if args.undo:
+        undo(args)
+        return
     folder = checkout()
     if not args.servers_only:
         ui.title("This computer")
@@ -690,6 +694,44 @@ def update(args: argparse.Namespace) -> None:
         failed.append(name)
     if failed:
         raise Failure(f"  Not updated: {', '.join(failed)}")
+
+
+def undo(args: argparse.Namespace) -> None:
+    """Return the main VPS to the version and data from before its last update."""
+    main = Server.load()
+    require_build()
+    # The script on the VPS can be the older one, which has no snapshots yet.
+    script = (REMOTE / "install.sh").read_bytes()
+    answer = main.sudo("bash", "-s", "--", "earlier", data=script)
+    found = dict(line.split("=", 1) for line in answer.splitlines() if "=" in line)
+    old = found.get("to")
+    if not old:
+        raise Failure(f"There is no snapshot of an earlier version on {main.target}.")
+    for name, server in workers.load(main).items():
+        try:
+            runs, _ = updates.installed(server, False)
+        except Disconnected:
+            ui.note(f"Could not reach {name}, so its version is unknown.")
+            continue
+        if updates.newer(runs, old):
+            raise Failure(
+                f"{name} already runs {runs}, and a main VPS with {old} may refuse it. "
+                f"Remove it first, then add it again later: forge workers remove {name}"
+            )
+    taken = time.strftime("%d %b %Y, %H:%M", time.localtime(int(found["taken"])))
+    ui.title(f"{main.target} (main)")
+    print(f"  {found['from'] or 'unfinished'} {ui.glyph('→', '->')} {old}, as it was on {taken}")
+    ui.note(
+        "Runs and settings from after that are no longer shown. A copy stays on the VPS.\n"
+        "A job that is running now will be stopped."
+    )
+    confirm(f"Go back to {old}?", args.yes)
+    send(main, ["--undo"])
+    runs, _ = updates.installed(main, True)
+    if runs != old:
+        raise Failure(f"{main.target} still runs {runs or 'nothing'}. Run: forge update --undo")
+    ui.good(f"{main.target} runs {old} again")
+    ui.note("This computer keeps its version. To try the update again: forge update")
 
 
 def renew(name: str, server: Server, options: list[str]) -> None:
@@ -812,6 +854,11 @@ def main() -> None:
         p.set_defaults(run=connect)
     p = commands.add_parser("update", help="Update this computer and all your servers")
     p.add_argument("--servers-only", action="store_true", help="keep the version on this computer")
+    p.add_argument(
+        "--undo",
+        action="store_true",
+        help="return the main VPS to the version and data from before its last update",
+    )
     p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     p.set_defaults(run=update)
     p = commands.add_parser("workers", help="Show, add or remove extra VPSes that run jobs")
