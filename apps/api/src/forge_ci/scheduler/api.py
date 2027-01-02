@@ -187,6 +187,7 @@ def workers(request: Request, project_id: int) -> list[Row]:
         for w in rows(db, "SELECT * FROM workers WHERE project IN (:p,0)", p=project_id):
             if w["id"] in ids:
                 info = Registration.model_validate_json(w.pop("info"))
+                w["preferred"] = bool(w["preferred"])
                 result.append(
                     dict(
                         **w,
@@ -200,15 +201,26 @@ def workers(request: Request, project_id: int) -> list[Row]:
 
 @router.post("/workers/{worker}/{action}")
 def control(
-    request: Request, project_id: int, worker: str, action: Literal["pause", "drain", "resume"]
+    request: Request,
+    project_id: int,
+    worker: str,
+    action: Literal["pause", "drain", "resume", "prefer", "unprefer"],
 ) -> dict[str, bool]:
     with transaction(request.app.state.engine) as db:
         who, p = access(request, db, project_id, "admin")
-        mode = {"pause": "paused", "drain": "draining", "resume": "active"}[action]
-        if not db.execute(
-            text("UPDATE workers SET mode=:m WHERE project IN (:p,0) AND id=:w"),
-            dict(m=mode, p=p.id, w=worker),
-        ).rowcount:
+        modes = {"pause": "paused", "drain": "draining", "resume": "active"}
+        if action in modes:
+            change = "UPDATE workers SET mode=:m WHERE project IN (:p,0) AND id=:w"
+            values = dict(m=modes[action], p=p.id, w=worker)
+        else:
+            # Only workers that every repository shares can be preferred, and only one of them.
+            change = "UPDATE workers SET preferred=:on WHERE project=0 AND id=:w"
+            values = dict(on=action == "prefer", w=worker)
+        if not db.execute(text(change), values).rowcount:
             raise HTTPException(404)
+        if action == "prefer":
+            db.execute(
+                text("UPDATE workers SET preferred=0 WHERE project=0 AND id!=:w"), dict(w=worker)
+            )
         audit(db, who.uid, "worker." + action, p.id, worker)
         return {"ok": True}

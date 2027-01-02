@@ -30,6 +30,8 @@ BATCH = 5
 # A push can start jobs for a while, such as when its pull request is opened.
 RECENT = 600
 PAUSE = 120
+# A free worker asks every five seconds. After this long it is not counted on.
+PRESENT = 15
 FAILURES = (
     SyncFailure,
     httpx.HTTPError,
@@ -223,6 +225,26 @@ def poll(engine: Engine, github: GitHub, cfg: Actions, api: GitHubActions) -> di
     return dict(api.failures)
 
 
+def preferred_free(db: Connection, worker: str, now: int) -> bool:
+    """Will another worker, the preferred one, ask for the next job in a moment?
+
+    Never wait for one that is silent, paused, short of resources or that just failed.
+    """
+    return bool(
+        rows(
+            db,
+            """SELECT 1 FROM workers w WHERE project=0 AND preferred=1 AND id!=:w
+            AND mode='active' AND last_seen>=:present AND json_extract(info,'$.ready')=1
+            AND NOT EXISTS(SELECT 1 FROM attempts WHERE worker=w.id AND ended IS NULL)
+            AND NOT EXISTS(SELECT 1 FROM runners WHERE worker=w.id AND (ended IS NULL
+              OR (status='infrastructure_error' AND ended>:failed)))""",
+            w=worker,
+            present=now - PRESENT,
+            failed=now - PAUSE,
+        )
+    )
+
+
 def reserve(engine: Engine, cfg: GitHub, actions: Actions, worker: str) -> Row | None:
     """Take one slot on this worker for the oldest waiting job that still needs a runner."""
     now = int(time.time())
@@ -260,15 +282,23 @@ def reserve(engine: Engine, cfg: GitHub, actions: Actions, worker: str) -> Row |
                     queued_per_project[item["project"]] = (
                         queued_per_project.get(item["project"], 0) + 1
                     )
-            job = next(
-                (
-                    j
-                    for j in waiting
-                    if j["project"] in ids
-                    and queued_per_project[j["project"]] > in_flight.get(j["project"], 0)
-                ),
-                None,
-            )
+
+            def unserved() -> Row | None:
+                return next(
+                    (
+                        j
+                        for j in waiting
+                        if j["project"] in ids
+                        and queued_per_project[j["project"]] > in_flight.get(j["project"], 0)
+                    ),
+                    None,
+                )
+
+            job = unserved()
+            if job and preferred_free(db, worker, now):
+                # Leave that one to the preferred worker and take the next, if there is one.
+                in_flight[job["project"]] = in_flight.get(job["project"], 0) + 1
+                job = unserved()
             if not job:
                 return None
             row = dict(

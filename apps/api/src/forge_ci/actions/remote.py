@@ -68,6 +68,10 @@ def remove(engine: Engine, name: str) -> bool:
     with transaction(engine) as db:
         if not db.execute(text("DELETE FROM remote_workers WHERE id=:id"), dict(id=name)).rowcount:
             return False
+        if rows(db, "SELECT 1 FROM workers WHERE id=:id AND preferred=1", id=name):
+            db.execute(
+                text("UPDATE workers SET preferred=1 WHERE id=:id AND project=0"), dict(id=PRIMARY)
+            )
         db.execute(text("DELETE FROM workers WHERE id=:id AND project=0"), dict(id=name))
         db.execute(text("DELETE FROM cache_usage WHERE worker=:id"), dict(id=name))
         # Ending its runner lets the poller delete it on GitHub.

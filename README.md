@@ -86,6 +86,8 @@ It asks how you log in to the new VPS, shows what CI may use there and installs 
 
 Every worker takes jobs from all enabled repositories. Nothing changes in your workflows. Your main VPS keeps an SSH connection to each worker, so it must be able to reach the worker's SSH port. No other port is opened. Use `--address` if the main VPS needs another address than you do.
 
+When several servers are free, your main VPS takes the next job and the others take what is left. To change that, open a server on the **Workers** page and choose **Prefer**, or **Stop preferring** to let any free server go first.
+
 Each worker has its own caches, so the first job of a repository on a new worker is slower. Read about [what the connection allows](https://github.com/zahemen9900/forge-ci/blob/main/docs/security.md#extra-workers).
 
 ## Commands
