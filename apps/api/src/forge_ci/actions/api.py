@@ -79,9 +79,15 @@ def poll(request: Request, body: Registration) -> RunnerPoll:
         w = identify(request, db)
         # Project zero marks a worker shared by every repository.
         db.execute(
-            text("""INSERT INTO workers(id,project,last_seen,info) VALUES(:id,0,:now,:info)
+            text("""INSERT INTO workers(id,project,last_seen,info,preferred)
+            VALUES(:id,0,:now,:info,:main)
             ON CONFLICT(id) DO UPDATE SET last_seen=:now,info=:info WHERE project=0"""),
-            dict(id=w.id, now=int(time.time()), info=body.model_dump_json()),
+            dict(
+                id=w.id,
+                now=int(time.time()),
+                info=body.model_dump_json(),
+                main=w.id == remote.PRIMARY,
+            ),
         )
         mode = one(db, "SELECT mode FROM workers WHERE id=:id AND project=0", id=w.id)["mode"]
     api = request.app.state.actions_api

@@ -188,3 +188,80 @@ def test_owner_commands(forge, monkeypatch):
     assert admin.workers("worker-remove", "vps-2") == ""
     with pytest.raises(admin.Refused, match="no extra worker"):
         admin.workers("worker-remove", "vps-2")
+
+
+def choose(api, name, action="prefer"):
+    return api.post(
+        f"/api/v1/workers/{name}/{action}?project_id=11",
+        headers=login(api),
+    )
+
+
+def take(api, token):
+    return post(api, "/poll", READY, token=token).json()["runner"]
+
+
+def pair(api):
+    """Two free workers that have both been seen."""
+    remote.add(api.app.state.engine, worker())
+    assert take(api, TOKEN) is None and take(api, SECOND) is None
+
+
+def test_the_main_server_goes_first_when_both_are_free(forge):
+    pair(forge)
+    forge.fake.add(1)
+    poll(forge)
+    assert take(forge, SECOND) is None
+    assert take(forge, TOKEN)
+    # A busy main server does not hold back the next job.
+    forge.fake.add(2)
+    poll(forge)
+    assert take(forge, SECOND)
+
+
+def test_another_worker_takes_the_second_job_at_once(forge):
+    pair(forge)
+    forge.fake.add(1)
+    forge.fake.add(2)
+    poll(forge)
+    assert take(forge, SECOND)
+    assert take(forge, TOKEN)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE workers SET mode='paused' WHERE id='vps'",
+        "UPDATE workers SET last_seen=last_seen-16 WHERE id='vps'",
+        "UPDATE workers SET info=json_set(info,'$.ready',json('false')) WHERE id='vps'",
+        """INSERT INTO runners(id,project,worker,status,started,expires,deadline,ended)
+        VALUES('f',11,'vps','infrastructure_error',1,1,1,unixepoch()-5)""",
+    ],
+)
+def test_nobody_waits_for_a_main_server_that_cannot_work(forge, change):
+    pair(forge)
+    forge.fake.add(1)
+    poll(forge)
+    with forge.app.state.engine.begin() as db:
+        db.execute(text(change))
+    assert take(forge, SECOND)
+
+
+def test_an_administrator_chooses_the_preferred_server(forge):
+    pair(forge)
+    assert choose(forge, "vps-2").is_success
+    assert {k: w["preferred"] for k, w in listed(forge).items()} == {"vps": False, "vps-2": True}
+    forge.fake.add(1)
+    poll(forge)
+    assert take(forge, TOKEN) is None
+    # Without a preference, the first to ask gets the job.
+    assert choose(forge, "vps-2", "unprefer").is_success
+    assert take(forge, TOKEN)
+    assert choose(forge, "nobody").status_code == 404
+
+
+def test_removing_the_preferred_worker_prefers_the_main_server_again(forge):
+    pair(forge)
+    assert choose(forge, "vps-2").is_success
+    assert remote.remove(forge.app.state.engine, "vps-2")
+    assert listed(forge)["vps"]["preferred"]

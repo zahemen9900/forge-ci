@@ -49,6 +49,8 @@ export type Worker = {
   free_mb: number;
   /** On another server, added with `forge workers add`. */
   remote?: boolean;
+  /** Takes the next job when several servers are free. An older API leaves it out. */
+  preferred?: boolean;
 };
 
 type Network = { received: number; sent: number; since: number };

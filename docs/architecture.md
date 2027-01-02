@@ -24,7 +24,7 @@ A runner that gets no job in two minutes is stopped. After a crash, the worker r
 
 `forge workers add` installs only the worker on another VPS. `forge-ci-tunnel@NAME` on the main VPS keeps an SSH connection to it and offers the API on the worker's own `127.0.0.1:8420`. The worker therefore runs unchanged, with the same address and firewall rules. Its token is in SQLite, so adding or removing one restarts nothing.
 
-Each free worker asks for the next job. The API never starts more runners for a repository than it has waiting jobs. If a connection drops, the tunnel tries again every few seconds. A job survives a gap of up to one minute.
+Each free worker asks for the next job. One can be preferred, at first the main VPS: while it is free, the others leave one waiting job for it and take the rest. They do not wait for one that is paused, short of resources, silent for 15 seconds or that failed to run a job in the last two minutes. The API never starts more runners for a repository than it has waiting jobs. If a connection drops, the tunnel tries again every few seconds. A job survives a gap of up to one minute.
 
 ## Native pipelines
 

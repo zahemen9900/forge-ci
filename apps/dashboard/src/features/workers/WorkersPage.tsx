@@ -106,6 +106,7 @@ function Workers(scope: Scope) {
   const servers = [...(workers.data ?? [])].sort(
     (a, b) => Number(a.remote ?? false) - Number(b.remote ?? false),
   );
+  const preferred = servers.find((w) => w.preferred);
   const shown =
     servers.find((w) => w.id === params.get("server")) ?? servers[0];
   const total = storage.data?.cache;
@@ -126,7 +127,14 @@ function Workers(scope: Scope) {
       <div className="spread workers-title">
         <div>
           <h2>Servers</h2>
-          <p>Each one runs one job at a time, for all your repositories.</p>
+          <p>
+            Each one runs one job at a time, for all your repositories.
+            {servers.length > 1 &&
+              servers.some((w) => w.preferred !== undefined) &&
+              (preferred
+                ? ` When several are free, ${preferred.id} goes first.`
+                : " When several are free, any of them can go first.")}
+          </p>
         </div>
         {admin && workers.isSuccess && (
           <button className="primary" onClick={() => setAdding(true)}>
@@ -188,6 +196,7 @@ function Workers(scope: Scope) {
                     <strong>{w.id}</strong>
                     <small>
                       {w.remote ? "Extra worker" : "Main server"} ·{" "}
+                      {servers.length > 1 && w.preferred && "Preferred · "}
                       {joining(w)
                         ? "Setting up"
                         : !w.online
@@ -248,6 +257,22 @@ function Workers(scope: Scope) {
                           {statusName(name)}
                         </button>
                       ))}
+                    {servers.length > 1 && shown.preferred !== undefined && (
+                      <button
+                        disabled={action.isPending}
+                        onClick={() =>
+                          action.mutate({
+                            path:
+                              "workers/" +
+                              encodeURIComponent(shown.id) +
+                              (shown.preferred ? "/unprefer" : "/prefer") +
+                              query,
+                          })
+                        }
+                      >
+                        {shown.preferred ? "Stop preferring" : "Prefer"}
+                      </button>
+                    )}
                     {shown.remote && (
                       <button onClick={() => setRemoving(shown.id)}>
                         Remove

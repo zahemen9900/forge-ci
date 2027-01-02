@@ -116,3 +116,23 @@ it("does not give one server the total of all, and shows native jobs", async () 
   expect(screen.queryByText("Logs")).toBeNull();
   expect(screen.getByText(/All servers keep 5 KiB/)).toBeVisible();
 });
+
+it("says which server goes first, but only when there is a choice", async () => {
+  const main = { ...worker, preferred: true };
+  await show({ cache: 0 }, [
+    main,
+    { ...worker, id: "vps-2", remote: true, preferred: false },
+  ]);
+  expect(
+    screen.getByText(/When several are free, vps goes first/),
+  ).toBeVisible();
+  expect(screen.getByText(/Main server · Preferred/)).toBeVisible();
+  // Viewers see it and cannot change it.
+  expect(screen.queryByRole("button", { name: "Stop preferring" })).toBeNull();
+});
+
+it("does not mention a preference for a single server", async () => {
+  await show({ cache: 0 }, [{ ...worker, preferred: true }]);
+  expect(screen.queryByText(/goes first/)).toBeNull();
+  expect(screen.queryByText(/Preferred/)).toBeNull();
+});

@@ -3,7 +3,10 @@ import { test, expect, type Page } from "@playwright/test";
 type Extra = { online: boolean; last_seen: number } | null;
 
 async function fixture(page: Page, role = "administrator") {
-  const state: { extra: Extra } = { extra: null };
+  const state: { extra: Extra; preferred: string } = {
+    extra: null,
+    preferred: "vps",
+  };
   const posts: string[] = [];
   const now = Math.floor(Date.now() / 1000);
   const worker = {
@@ -21,6 +24,11 @@ async function fixture(page: Page, role = "administrator") {
     const path = url.pathname.slice("/api/v1/".length);
     const json = (value: unknown) => route.fulfill({ json: value });
     if (route.request().method() === "POST") posts.push(path);
+    const choice = /^workers\/(.+)\/(un)?prefer$/.exec(path);
+    if (choice) {
+      state.preferred = choice[2] ? "" : choice[1];
+      return json({ ok: true });
+    }
     if (path === "session")
       return json({
         configured: true,
@@ -42,9 +50,18 @@ async function fixture(page: Page, role = "administrator") {
           online: true,
           last_seen: now,
           remote: false,
+          preferred: state.preferred === "vps",
         },
         ...(state.extra
-          ? [{ ...worker, id: "vps-2", remote: true, ...state.extra }]
+          ? [
+              {
+                ...worker,
+                id: "vps-2",
+                remote: true,
+                preferred: state.preferred === "vps-2",
+                ...state.extra,
+              },
+            ]
           : []),
       ]);
     return json([]);
@@ -140,4 +157,17 @@ test("only an administrator can add a worker", async ({ page }) => {
   await page.goto("/workers");
   await expect(page.getByRole("heading", { name: "Servers" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Add worker" })).toHaveCount(0);
+});
+
+test("an administrator chooses which server goes first", async ({ page }) => {
+  const { state, posts, now } = await fixture(page);
+  state.extra = { online: true, last_seen: now };
+  await page.goto("/workers?project=11&server=vps-2");
+  await expect(page.getByText("vps goes first.")).toBeVisible();
+  await page.getByRole("button", { name: "Prefer", exact: true }).click();
+  await expect(page.getByText("vps-2 goes first.")).toBeVisible();
+  await capture(page, "preferred");
+  await page.getByRole("button", { name: "Stop preferring" }).click();
+  await expect(page.getByText("any of them can go first.")).toBeVisible();
+  expect(posts).toEqual(["workers/vps-2/prefer", "workers/vps-2/unprefer"]);
 });
