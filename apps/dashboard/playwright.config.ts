@@ -22,6 +22,7 @@ export default defineConfig({
         "ci.spec.ts",
         "setup.spec.ts",
         "workers.spec.ts",
+        "activity.spec.ts",
       ],
     },
     { name: "live", testMatch: "live-health.spec.ts", timeout: 100000 },

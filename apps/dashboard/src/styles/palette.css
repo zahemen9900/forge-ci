@@ -1,0 +1,184 @@
+/* Search for pages, repositories, pull requests and runs. */
+dialog.palette {
+  width: min(620px, 94vw);
+  max-height: min(560px, 76dvh);
+  margin-top: 12dvh;
+  padding: 0;
+  overflow: hidden;
+}
+dialog.palette[open] {
+  display: flex;
+  flex-direction: column;
+}
+.palette-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 18px;
+  border-bottom: 1px solid var(--edge);
+}
+.palette-box > svg {
+  color: var(--sub);
+}
+.palette-box input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 0;
+  border: 0;
+  background: none;
+  /* A smaller size makes phones zoom in. */
+  font-size: 16px;
+}
+/* The caret already shows where the focus is, and nothing else here can take it but Close. */
+.palette-box input:focus-visible {
+  outline: none;
+}
+.palette-box button {
+  padding: 8px;
+  border-color: transparent;
+  color: var(--sub);
+}
+.palette-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 8px;
+}
+.palette-list:empty {
+  display: none;
+}
+.palette-list h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 12px 10px 6px;
+  background: var(--surface);
+  color: var(--sub);
+  font:
+    550 11px Mono,
+    monospace;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+}
+.palette-list [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 40px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  scroll-margin-top: 36px;
+}
+.palette-list [role="option"] > svg {
+  color: var(--sub);
+}
+.palette-list :is(strong, span) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-list strong {
+  flex: 0 1 auto;
+  font-weight: 530;
+}
+.palette-list span {
+  flex: 1 1 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.palette-list small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.palette-list [aria-selected="true"] {
+  background: var(--tint);
+}
+.palette-list [aria-selected="true"] > :is(svg, strong) {
+  color: var(--accent);
+}
+.palette > p {
+  margin: 0;
+  padding: 34px 18px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.palette > p.visually-hidden {
+  padding: 0;
+}
+.palette footer {
+  display: flex;
+  gap: 18px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--edge);
+  background: var(--rail);
+  color: var(--sub);
+  font-size: 12px;
+}
+kbd {
+  display: inline-block;
+  min-width: 20px;
+  margin-right: 3px;
+  padding: 1px 5px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--sub);
+  font:
+    11px/1.5 Mono,
+    monospace;
+  text-align: center;
+}
+.toolbar .palette-open {
+  margin-left: auto;
+  padding: 6px 8px 6px 11px;
+  border-color: var(--edge);
+  background: var(--bg);
+  color: var(--sub);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.toolbar .palette-open:hover {
+  border-color: var(--accent);
+}
+.palette-open kbd {
+  margin: 0 0 0 14px;
+}
+.toolbar .palette-open ~ * {
+  margin-left: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.palette[open] {
+    animation: menu 0.12s ease-out;
+  }
+}
+@media (max-width: 1100px) {
+  .toolbar .palette-open {
+    padding: 8px;
+    border-color: transparent;
+    background: none;
+    color: inherit;
+  }
+  .palette-open :is(span, kbd) {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  dialog.palette {
+    margin-top: 8px;
+    max-height: calc(100dvh - 16px);
+  }
+  .palette-list [role="option"] {
+    min-height: 44px;
+  }
+  .palette-list small {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .palette footer {
+    display: none;
+  }
+}

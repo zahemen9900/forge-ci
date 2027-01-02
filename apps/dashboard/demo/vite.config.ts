@@ -339,6 +339,22 @@ function detail(id: number, step: number | null) {
   };
 }
 
+function servers(now: number) {
+  return [
+    { id: "vps", free_mb: 48200, remote: false },
+    { id: "vps-2", free_mb: 112640, remote: true },
+    { id: "vps-3", free_mb: 0, remote: true, online: false, last_seen: 0 },
+  ].map((w) => ({
+    mode: "active",
+    ready: true,
+    reason: "ready",
+    online: true,
+    capabilities: ["linux"],
+    last_seen: now,
+    ...w,
+  }));
+}
+
 const root = "/api/v1/projects/" + PROJECT;
 function answer(url: URL): unknown {
   const now = Math.floor(Date.now() / 1000);
@@ -380,25 +396,41 @@ function answer(url: URL): unknown {
             )
           : jobs(),
       };
+    case "/api/v1/activity": {
+      const known = jobs();
+      const count = (status: string) =>
+        known.filter((j) => j.status === status).length;
+      return {
+        now,
+        enabled: true,
+        projects: [{ id: PROJECT, name: REPO }],
+        summary: {
+          running: count("in_progress"),
+          queued: count("queued"),
+          failed_24h: known.filter(
+            (j) => j.conclusion === "failure" && j.completed! > ago(24),
+          ).length,
+        },
+        workers: servers(now).map((w) => ({
+          ...w,
+          busy: known.some(
+            (j) => j.status === "in_progress" && j.worker === w.id,
+          ),
+        })),
+        jobs: known.map((j) => ({
+          ...j,
+          project_id: PROJECT,
+          project_name: REPO,
+        })),
+      };
+    }
     case root + "/pulls":
       return pullList(url.searchParams.get("state"));
     case root + "/runs":
     case root + "/pipelines":
       return [];
     case "/api/v1/workers":
-      return [
-        { id: "vps", free_mb: 48200, remote: false },
-        { id: "vps-2", free_mb: 112640, remote: true },
-        { id: "vps-3", free_mb: 0, remote: true, online: false, last_seen: 0 },
-      ].map((w) => ({
-        mode: "active",
-        ready: true,
-        reason: "ready",
-        online: true,
-        capabilities: ["linux"],
-        last_seen: now,
-        ...w,
-      }));
+      return servers(now);
     case "/api/v1/storage": {
       const main = { received: 9.1e9, sent: 6.4e8, since: ago(24 * 19) };
       const extra = { received: 3.7e9, sent: 2.1e8, since: ago(24 * 4) };

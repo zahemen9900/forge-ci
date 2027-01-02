@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import json
 import time
 
 import httpx
@@ -15,8 +16,9 @@ from forge_contracts.jobs import (
 )
 from sqlalchemy import Connection, text
 
-from forge_ci.github.auth import access, config
+from forge_ci.github.auth import access, actor, config
 from forge_ci.github.inbox import label, positive
+from forge_ci.scheduler.api import servers
 from forge_ci.scheduler.evidence import redact
 from forge_ci.scheduler.state import Row, one, rows, transaction
 
@@ -27,6 +29,9 @@ from .provider import GitHubActions, when
 router = APIRouter()
 PREFIX = "/internal/v1/runners"
 OK = {"ok": True}
+# How many open and how many finished jobs choose the runs in the activity feed.
+FEED = 200
+DAY = 86400
 
 
 def settings(req: Request) -> Actions:
@@ -195,6 +200,75 @@ def jobs(request: Request, project_id: int, run: int | None = None) -> Row:
         enabled=cfg is not None,
         runs_on=["self-hosted", cfg.label] if cfg else [],
         failure=request.app.state.actions_failures.get(p.id),
+        jobs=found,
+    )
+
+
+@router.get("/api/v1/activity")
+def activity(request: Request) -> Row:
+    """Recent jobs of every active repository this person or key can open."""
+    now = int(time.time())
+    with request.app.state.engine.connect() as db:
+        who = actor(request, db)
+        active = {
+            (r["id"], r["installation"], r["name"])
+            for r in rows(db, "SELECT id,installation,name FROM projects WHERE active=1")
+        }
+        # Every query below reads only these.
+        mine = {
+            p.id: p.name
+            for p in config(request).projects
+            if who.role(p) and (p.id, p.installation, p.name) in active
+        }
+        ids = json.dumps(list(mine))
+        # Finished jobs are chosen by when they ended, so the end of a long run is never missed.
+        found = rows(
+            db,
+            """WITH mine AS (SELECT * FROM actions_jobs
+              WHERE project IN (SELECT value FROM json_each(:ids))),
+            chosen AS (SELECT project,run_id FROM (SELECT project,run_id FROM mine
+              WHERE status!='completed'
+              ORDER BY status='in_progress' DESC,created DESC,id DESC LIMIT :feed)
+            UNION SELECT project,run_id FROM (SELECT project,run_id FROM mine
+              WHERE status='completed'
+              ORDER BY coalesce(completed,created) DESC,id DESC LIMIT :feed))
+            SELECT j.id,j.project AS project_id,j.run_id,workflow,name,branch,sha,event,url,
+            j.status,conclusion,runnable,created,j.started,completed,pull,worker
+            FROM mine j JOIN chosen c ON c.project=j.project AND c.run_id=j.run_id
+            LEFT JOIN runners ON runners.id=substr(runner,7) AND runner LIKE 'forge-%'
+            ORDER BY created DESC,j.id DESC""",
+            ids=ids,
+            feed=FEED,
+        )
+        summary = one(
+            db,
+            """SELECT count(*) FILTER (WHERE status='in_progress') AS running,
+            count(*) FILTER (WHERE status NOT IN ('in_progress','completed') AND runnable=1)
+              AS queued,
+            count(*) FILTER (WHERE status='completed' AND conclusion IN ('failure','timed_out')
+              AND completed>=:since) AS failed_24h
+            FROM actions_jobs WHERE project IN (SELECT value FROM json_each(:ids))""",
+            ids=ids,
+            since=now - DAY,
+        )
+        # A shared server can be busy for someone else. Say only that, never with what.
+        busy = {
+            r["worker"]
+            for r in rows(
+                db,
+                """SELECT worker FROM runners WHERE ended IS NULL
+                UNION SELECT worker FROM attempts WHERE ended IS NULL""",
+            )
+        }
+        workers = [dict(w, busy=w["id"] in busy) for w in servers(request, db, set(mine))]
+    for job in found:
+        job.update(project_name=mine[job["project_id"]], runnable=bool(job["runnable"]))
+    return dict(
+        now=now,
+        enabled=request.app.state.settings.actions is not None,
+        projects=[dict(id=k, name=v) for k, v in mine.items()],
+        summary=summary,
+        workers=workers,
         jobs=found,
     )
 
